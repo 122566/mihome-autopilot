@@ -1,0 +1,937 @@
+"""SQLite 持久化存储层（支持动态 AUTOPILOT_DATA_DIR，线程安全）。"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from . import config
+
+_LOCK = threading.RLock()
+_INITIALIZED_PATHS: set[str] = set()
+
+SCHEMA = """
+PRAGMA journal_mode=WAL;
+PRAGMA synchronous=NORMAL;
+
+CREATE TABLE IF NOT EXISTS kv (
+    k TEXT PRIMARY KEY,
+    v TEXT NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS home_profiles (
+    home_id TEXT PRIMARY KEY,
+    home_name TEXT NOT NULL DEFAULT '',
+    profile_json TEXT NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS device_calibrations (
+    did TEXT PRIMARY KEY,
+    calibration_json TEXT NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS managed_automations (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    template TEXT NOT NULL,
+    placement TEXT NOT NULL,
+    home_id TEXT NOT NULL DEFAULT '',
+    gateway_gid TEXT NOT NULL DEFAULT '',
+    mihome_scene_id TEXT NOT NULL DEFAULT '',
+    bridge_id TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 0,
+    blueprint_json TEXT NOT NULL,
+    compiled_json TEXT NOT NULL,
+    human_summary_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS backups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    target_type TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    managed_id TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    snapshot_json TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bridge_allocations (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    channel_key TEXT NOT NULL UNIQUE,
+    meta_json TEXT NOT NULL,
+    managed_id TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS device_facts (
+    did TEXT PRIMARY KEY,
+    name TEXT NOT NULL DEFAULT '',
+    model TEXT NOT NULL DEFAULT '',
+    timeout_count INTEGER NOT NULL DEFAULT 0,
+    offline_count INTEGER NOT NULL DEFAULT 0,
+    total_actions INTEGER NOT NULL DEFAULT 0,
+    needs_retry_verify INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    updated_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS verification_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    managed_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    trigger_count INTEGER NOT NULL DEFAULT 0,
+    error_count INTEGER NOT NULL DEFAULT 0,
+    reopen_count INTEGER NOT NULL DEFAULT 0,
+    summary TEXT NOT NULL DEFAULT '',
+    last_checked_at REAL NOT NULL,
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS optimization_proposals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    managed_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    patch_json TEXT NOT NULL,
+    evidence_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    created_at REAL NOT NULL,
+    resolved_at REAL
+);
+
+CREATE TABLE IF NOT EXISTS learned_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope_type TEXT NOT NULL DEFAULT 'global',
+    scope_key TEXT NOT NULL DEFAULT '',
+    rule_kind TEXT NOT NULL DEFAULT 'preference',
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    guard_json TEXT NOT NULL DEFAULT '{}',
+    source TEXT NOT NULL DEFAULT 'feedback',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    detail_json TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS chat_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    question TEXT NOT NULL,
+    partial TEXT NOT NULL DEFAULT '',
+    final TEXT,
+    status TEXT NOT NULL DEFAULT 'running',
+    tools_json TEXT NOT NULL DEFAULT '[]',
+    error TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+"""
+
+
+def db_path() -> Path:
+    config.ensure_dirs()
+    return config.data_dir() / "autopilot.db"
+
+
+def _connect() -> sqlite3.Connection:
+    p = db_path()
+    ps = str(p)
+    conn = sqlite3.connect(ps, timeout=15.0, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    with _LOCK:
+        if ps not in _INITIALIZED_PATHS:
+            conn.executescript(SCHEMA)
+            conn.commit()
+            _INITIALIZED_PATHS.add(ps)
+    return conn
+
+
+def reset_init_cache() -> None:
+    with _LOCK:
+        _INITIALIZED_PATHS.clear()
+
+
+# ---------------------------------------------------------------- KV
+def kv_get(k: str, default: str | None = None) -> str | None:
+    conn = _connect()
+    try:
+        row = conn.execute("SELECT v FROM kv WHERE k = ?", (k,)).fetchone()
+        return str(row["v"]) if row else default
+    finally:
+        conn.close()
+
+
+def kv_set(k: str, v: str) -> None:
+    conn = _connect()
+    try:
+        with _LOCK:
+            conn.execute(
+                "INSERT INTO kv(k, v, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(k) DO UPDATE SET v=excluded.v, updated_at=excluded.updated_at",
+                (k, str(v), time.time()),
+            )
+            conn.commit()
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- Home Profile & Calibrations
+def save_home_profile(home_id: str, home_name: str, profile: dict[str, Any]) -> None:
+    conn = _connect()
+    try:
+        with _LOCK:
+            conn.execute(
+                "INSERT INTO home_profiles(home_id, home_name, profile_json, updated_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(home_id) DO UPDATE SET home_name=excluded.home_name, profile_json=excluded.profile_json, updated_at=excluded.updated_at",
+                (home_id, home_name, json.dumps(profile, ensure_ascii=False), time.time()),
+            )
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def get_home_profile(home_id: str = "") -> dict[str, Any] | None:
+    conn = _connect()
+    try:
+        if home_id:
+            row = conn.execute("SELECT * FROM home_profiles WHERE home_id = ?", (home_id,)).fetchone()
+        else:
+            row = conn.execute("SELECT * FROM home_profiles ORDER BY updated_at DESC LIMIT 1").fetchone()
+        if not row:
+            return None
+        return json.loads(row["profile_json"])
+    finally:
+        conn.close()
+
+
+def save_calibration(did: str, data: dict[str, Any]) -> None:
+    conn = _connect()
+    try:
+        with _LOCK:
+            conn.execute(
+                "INSERT INTO device_calibrations(did, calibration_json, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(did) DO UPDATE SET calibration_json=excluded.calibration_json, updated_at=excluded.updated_at",
+                (str(did), json.dumps(data, ensure_ascii=False), time.time()),
+            )
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def get_calibrations() -> dict[str, dict[str, Any]]:
+    conn = _connect()
+    try:
+        rows = conn.execute("SELECT did, calibration_json FROM device_calibrations").fetchall()
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            try:
+                out[str(r["did"])] = json.loads(r["calibration_json"])
+            except json.JSONDecodeError:
+                pass
+        return out
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- Managed Automations
+def save_managed_automation(item: dict[str, Any]) -> None:
+    now = time.time()
+    conn = _connect()
+    try:
+        with _LOCK:
+            conn.execute(
+                """INSERT INTO managed_automations(
+                    id, name, template, placement, home_id, gateway_gid, mihome_scene_id,
+                    bridge_id, enabled, blueprint_json, compiled_json, human_summary_json,
+                    status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name=excluded.name,
+                    template=excluded.template,
+                    placement=excluded.placement,
+                    home_id=excluded.home_id,
+                    gateway_gid=excluded.gateway_gid,
+                    mihome_scene_id=excluded.mihome_scene_id,
+                    bridge_id=excluded.bridge_id,
+                    enabled=excluded.enabled,
+                    blueprint_json=excluded.blueprint_json,
+                    compiled_json=excluded.compiled_json,
+                    human_summary_json=excluded.human_summary_json,
+                    status=excluded.status,
+                    updated_at=excluded.updated_at""",
+                (
+                    item["id"],
+                    item["name"],
+                    item.get("template", "custom_rule"),
+                    item["placement"],
+                    item.get("home_id", ""),
+                    item.get("gateway_gid", ""),
+                    item.get("mihome_scene_id", ""),
+                    item.get("bridge_id", ""),
+                    1 if item.get("enabled") else 0,
+                    json.dumps(item.get("blueprint") or {}, ensure_ascii=False),
+                    json.dumps(item.get("compiled") or {}, ensure_ascii=False),
+                    json.dumps(item.get("human_summary") or {}, ensure_ascii=False),
+                    item.get("status", "active"),
+                    float(item.get("created_at") or now),
+                    now,
+                ),
+            )
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def _row_to_managed(r: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": r["id"],
+        "name": r["name"],
+        "template": r["template"],
+        "placement": r["placement"],
+        "home_id": r["home_id"],
+        "gateway_gid": r["gateway_gid"],
+        "mihome_scene_id": r["mihome_scene_id"],
+        "bridge_id": r["bridge_id"],
+        "enabled": bool(r["enabled"]),
+        "blueprint": json.loads(r["blueprint_json"]),
+        "compiled": json.loads(r["compiled_json"]),
+        "human_summary": json.loads(r["human_summary_json"]),
+        "status": r["status"],
+        "created_at": r["created_at"],
+        "updated_at": r["updated_at"],
+    }
+
+
+def list_managed_automations(include_deleted: bool = False) -> list[dict[str, Any]]:
+    conn = _connect()
+    try:
+        if include_deleted:
+            rows = conn.execute("SELECT * FROM managed_automations ORDER BY updated_at DESC").fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM managed_automations WHERE status != 'deleted' ORDER BY updated_at DESC"
+            ).fetchall()
+        return [_row_to_managed(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def get_managed_automation(managed_id: str) -> dict[str, Any] | None:
+    conn = _connect()
+    try:
+        r = conn.execute("SELECT * FROM managed_automations WHERE id = ?", (managed_id,)).fetchone()
+        return _row_to_managed(r) if r else None
+    finally:
+        conn.close()
+
+
+def find_managed_by_scene_id(scene_id: str) -> dict[str, Any] | None:
+    conn = _connect()
+    try:
+        r = conn.execute(
+            "SELECT * FROM managed_automations WHERE mihome_scene_id = ? AND status != 'deleted'",
+            (str(scene_id),),
+        ).fetchone()
+        return _row_to_managed(r) if r else None
+    finally:
+        conn.close()
+
+
+def find_managed_by_gid(gid: str) -> dict[str, Any] | None:
+    conn = _connect()
+    try:
+        r = conn.execute(
+            "SELECT * FROM managed_automations WHERE gateway_gid = ? AND status != 'deleted'",
+            (str(gid),),
+        ).fetchone()
+        return _row_to_managed(r) if r else None
+    finally:
+        conn.close()
+
+
+def update_managed_status(managed_id: str, *, enabled: bool | None = None, status: str | None = None) -> None:
+    conn = _connect()
+    try:
+        with _LOCK:
+            sets = ["updated_at = ?"]
+            vals: list[Any] = [time.time()]
+            if enabled is not None:
+                sets.append("enabled = ?")
+                vals.append(1 if enabled else 0)
+            if status is not None:
+                sets.append("status = ?")
+                vals.append(status)
+            vals.append(managed_id)
+            conn.execute(f"UPDATE managed_automations SET {', '.join(sets)} WHERE id = ?", vals)
+            conn.commit()
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- Backups
+def create_backup(target_type: str, target_id: str, snapshot: Any, *, managed_id: str = "", reason: str = "") -> int:
+    conn = _connect()
+    try:
+        with _LOCK:
+            cur = conn.execute(
+                "INSERT INTO backups(target_type, target_id, managed_id, reason, snapshot_json, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (target_type, str(target_id), managed_id, reason, json.dumps(snapshot, ensure_ascii=False), time.time()),
+            )
+            conn.commit()
+            return int(cur.lastrowid)
+    finally:
+        conn.close()
+
+
+def list_backups(limit: int = 50, managed_id: str = "") -> list[dict[str, Any]]:
+    conn = _connect()
+    try:
+        if managed_id:
+            rows = conn.execute(
+                "SELECT * FROM backups WHERE managed_id = ? ORDER BY id DESC LIMIT ?",
+                (managed_id, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM backups ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [
+            {
+                "id": r["id"],
+                "target_type": r["target_type"],
+                "target_id": r["target_id"],
+                "managed_id": r["managed_id"],
+                "reason": r["reason"],
+                "snapshot": json.loads(r["snapshot_json"]),
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+    finally:
+        conn.close()
+
+
+def get_backup(backup_id: int) -> dict[str, Any] | None:
+    conn = _connect()
+    try:
+        r = conn.execute("SELECT * FROM backups WHERE id = ?", (backup_id,)).fetchone()
+        if not r:
+            return None
+        return {
+            "id": r["id"],
+            "target_type": r["target_type"],
+            "target_id": r["target_id"],
+            "managed_id": r["managed_id"],
+            "reason": r["reason"],
+            "snapshot": json.loads(r["snapshot_json"]),
+            "created_at": r["created_at"],
+        }
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- Bridge Allocations
+def save_bridge_allocation(alloc: dict[str, Any]) -> None:
+    """保存桥接通道分配。
+
+    channel_key 上有 UNIQUE 约束。早先只对 id 做 ON CONFLICT，同一个 channel_key
+    被第二次保存时（并发部署各自分配到了同一个事件名）会直接抛
+    `UNIQUE constraint failed`，然后被上层 except 吞成一句模糊的 400，
+    而此时网关侧图可能已经写进去了 —— 留下一条看不见的孤儿自动化。
+    这里**不能**用 ON CONFLICT(channel_key) DO UPDATE 悄悄覆盖：
+    两条规则抢同一条通道本身就是必须暴露的错误（回声闭环的来源），
+    覆盖掉会让 detect_bridge_cycles 再也看不到冲突。
+    正确做法是把 UNIQUE 冲突翻译成人能看懂的话再抛，让上层明确拒绝这次部署。
+    """
+    conn = _connect()
+    try:
+        with _LOCK:
+            try:
+                conn.execute(
+                    "INSERT INTO bridge_allocations(id, kind, direction, channel_key, meta_json, managed_id, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(id) DO UPDATE SET managed_id=excluded.managed_id, meta_json=excluded.meta_json",
+                    (
+                        alloc["id"],
+                        alloc["kind"],
+                        alloc["direction"],
+                        alloc["channel_key"],
+                        json.dumps(alloc.get("meta") or {}, ensure_ascii=False),
+                        alloc.get("managed_id", ""),
+                        time.time(),
+                    ),
+                )
+                conn.commit()
+            except sqlite3.IntegrityError as exc:
+                conn.rollback()
+                raise ValueError(
+                    f"桥接通道冲突：{alloc.get('channel_key')} 已被占用（通常是并发部署抢到了同一个事件名）"
+                ) from exc
+    finally:
+        conn.close()
+
+
+def list_bridge_allocations() -> list[dict[str, Any]]:
+    conn = _connect()
+    try:
+        rows = conn.execute("SELECT * FROM bridge_allocations ORDER BY created_at DESC").fetchall()
+        return [
+            {
+                "id": r["id"],
+                "kind": r["kind"],
+                "direction": r["direction"],
+                "channel_key": r["channel_key"],
+                "meta": json.loads(r["meta_json"]),
+                "managed_id": r["managed_id"],
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+    finally:
+        conn.close()
+
+
+def delete_bridge_allocation(bridge_id: str) -> None:
+    conn = _connect()
+    try:
+        with _LOCK:
+            conn.execute("DELETE FROM bridge_allocations WHERE id = ?", (bridge_id,))
+            conn.commit()
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- L1 Device Facts
+def upsert_device_fact(fact: dict[str, Any]) -> None:
+    conn = _connect()
+    try:
+        with _LOCK:
+            conn.execute(
+                """INSERT INTO device_facts(
+                    did, name, model, timeout_count, offline_count, total_actions,
+                    needs_retry_verify, last_error, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(did) DO UPDATE SET
+                    name=excluded.name,
+                    model=excluded.model,
+                    timeout_count=excluded.timeout_count,
+                    offline_count=excluded.offline_count,
+                    total_actions=excluded.total_actions,
+                    needs_retry_verify=excluded.needs_retry_verify,
+                    last_error=excluded.last_error,
+                    updated_at=excluded.updated_at""",
+                (
+                    str(fact["did"]),
+                    fact.get("name", ""),
+                    fact.get("model", ""),
+                    int(fact.get("timeout_count", 0)),
+                    int(fact.get("offline_count", 0)),
+                    int(fact.get("total_actions", 0)),
+                    1 if fact.get("needs_retry_verify") else 0,
+                    fact.get("last_error", ""),
+                    time.time(),
+                ),
+            )
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def list_device_facts() -> list[dict[str, Any]]:
+    conn = _connect()
+    try:
+        rows = conn.execute("SELECT * FROM device_facts ORDER BY timeout_count DESC, updated_at DESC").fetchall()
+        return [
+            {
+                "did": r["did"],
+                "name": r["name"],
+                "model": r["model"],
+                "timeout_count": r["timeout_count"],
+                "offline_count": r["offline_count"],
+                "total_actions": r["total_actions"],
+                "needs_retry_verify": bool(r["needs_retry_verify"]),
+                "last_error": r["last_error"],
+                "updated_at": r["updated_at"],
+            }
+            for r in rows
+        ]
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- L2 Verification & Proposals
+def upsert_verification(managed_id: str, *, status: str, trigger_count: int, error_count: int, reopen_count: int, summary: str) -> None:
+    """写入/更新一条验效记录。
+
+    改自「先 SELECT 再 INSERT/UPDATE」：进化循环（后台）与 /api/evolution/scan（手动）
+    并发时会各自 SELECT 到空、各插一行，此后 upsert 只更新第一行，UI 读到的是陈旧副本。
+    现在用唯一索引 + ON CONFLICT 原子冲突，并顺手清掉历史遗留的重复行。
+    """
+    now = time.time()
+    conn = _connect()
+    try:
+        with _LOCK:
+            # 老库里可能已有重复行，先按 managed_id 去重只留最新一条
+            dup = conn.execute(
+                "SELECT managed_id FROM verification_tasks GROUP BY managed_id HAVING COUNT(*) > 1"
+            ).fetchall()
+            for r in dup:
+                keep = conn.execute(
+                    "SELECT id FROM verification_tasks WHERE managed_id = ? ORDER BY last_checked_at DESC, id DESC LIMIT 1",
+                    (r["managed_id"],),
+                ).fetchone()
+                if keep:
+                    conn.execute(
+                        "DELETE FROM verification_tasks WHERE managed_id = ? AND id != ?",
+                        (r["managed_id"], keep["id"]),
+                    )
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_verif_managed ON verification_tasks(managed_id)"
+            )
+            conn.execute(
+                "INSERT INTO verification_tasks(managed_id, status, trigger_count, error_count, reopen_count, summary, last_checked_at, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(managed_id) DO UPDATE SET "
+                "status=excluded.status, trigger_count=excluded.trigger_count, error_count=excluded.error_count, "
+                "reopen_count=excluded.reopen_count, summary=excluded.summary, last_checked_at=excluded.last_checked_at",
+                (managed_id, status, trigger_count, error_count, reopen_count, summary, now, now),
+            )
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def list_verifications() -> list[dict[str, Any]]:
+    conn = _connect()
+    try:
+        rows = conn.execute("SELECT * FROM verification_tasks ORDER BY last_checked_at DESC").fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def create_proposal(managed_id: str, kind: str, title: str, description: str, patch: dict[str, Any], evidence: dict[str, Any]) -> int:
+    conn = _connect()
+    try:
+        with _LOCK:
+            existing = conn.execute(
+                "SELECT id FROM optimization_proposals WHERE managed_id = ? AND kind = ? AND status = 'open'",
+                (managed_id, kind),
+            ).fetchone()
+            if existing:
+                return int(existing["id"])
+            cur = conn.execute(
+                "INSERT INTO optimization_proposals(managed_id, kind, title, description, patch_json, evidence_json, status, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'open', ?)",
+                (
+                    managed_id,
+                    kind,
+                    title,
+                    description,
+                    json.dumps(patch, ensure_ascii=False),
+                    json.dumps(evidence, ensure_ascii=False),
+                    time.time(),
+                ),
+            )
+            conn.commit()
+            return int(cur.lastrowid)
+    finally:
+        conn.close()
+
+
+def list_proposals(status: str = "") -> list[dict[str, Any]]:
+    conn = _connect()
+    try:
+        if status:
+            rows = conn.execute(
+                "SELECT * FROM optimization_proposals WHERE status = ? ORDER BY id DESC", (status,)
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM optimization_proposals ORDER BY id DESC").fetchall()
+        return [
+            {
+                "id": r["id"],
+                "managed_id": r["managed_id"],
+                "kind": r["kind"],
+                "title": r["title"],
+                "description": r["description"],
+                "patch": json.loads(r["patch_json"]),
+                "evidence": json.loads(r["evidence_json"]),
+                "status": r["status"],
+                "created_at": r["created_at"],
+                "resolved_at": r["resolved_at"],
+            }
+            for r in rows
+        ]
+    finally:
+        conn.close()
+
+
+def get_proposal(proposal_id: int) -> dict[str, Any] | None:
+    conn = _connect()
+    try:
+        r = conn.execute("SELECT * FROM optimization_proposals WHERE id = ?", (proposal_id,)).fetchone()
+        if not r:
+            return None
+        return {
+            "id": r["id"],
+            "managed_id": r["managed_id"],
+            "kind": r["kind"],
+            "title": r["title"],
+            "description": r["description"],
+            "patch": json.loads(r["patch_json"]),
+            "evidence": json.loads(r["evidence_json"]),
+            "status": r["status"],
+            "created_at": r["created_at"],
+            "resolved_at": r["resolved_at"],
+        }
+    finally:
+        conn.close()
+
+
+def set_proposal_status(proposal_id: int, status: str) -> None:
+    conn = _connect()
+    try:
+        with _LOCK:
+            conn.execute(
+                "UPDATE optimization_proposals SET status = ?, resolved_at = ? WHERE id = ?",
+                (status, time.time(), proposal_id),
+            )
+            conn.commit()
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- L3 Learned Rules
+def add_learned_rule(
+    title: str,
+    content: str,
+    *,
+    scope_type: str = "global",
+    scope_key: str = "",
+    rule_kind: str = "preference",
+    guard: dict[str, Any] | None = None,
+    source: str = "feedback",
+) -> int:
+    conn = _connect()
+    try:
+        with _LOCK:
+            cur = conn.execute(
+                "INSERT INTO learned_rules(scope_type, scope_key, rule_kind, title, content, guard_json, source, enabled, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)",
+                (
+                    scope_type,
+                    scope_key,
+                    rule_kind,
+                    title,
+                    content,
+                    json.dumps(guard or {}, ensure_ascii=False),
+                    source,
+                    time.time(),
+                ),
+            )
+            conn.commit()
+            return int(cur.lastrowid)
+    finally:
+        conn.close()
+
+
+def list_learned_rules(only_enabled: bool = True) -> list[dict[str, Any]]:
+    conn = _connect()
+    try:
+        if only_enabled:
+            rows = conn.execute("SELECT * FROM learned_rules WHERE enabled = 1 ORDER BY id DESC").fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM learned_rules ORDER BY id DESC").fetchall()
+        return [
+            {
+                "id": r["id"],
+                "scope_type": r["scope_type"],
+                "scope_key": r["scope_key"],
+                "rule_kind": r["rule_kind"],
+                "title": r["title"],
+                "content": r["content"],
+                "guard": json.loads(r["guard_json"] or "{}"),
+                "source": r["source"],
+                "enabled": bool(r["enabled"]),
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+    finally:
+        conn.close()
+
+
+def delete_learned_rule(rule_id: int) -> bool:
+    conn = _connect()
+    try:
+        with _LOCK:
+            cur = conn.execute("DELETE FROM learned_rules WHERE id = ?", (rule_id,))
+            conn.commit()
+            return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- Audit Logs
+def add_audit_log(actor: str, action: str, target_type: str, target_id: str, detail: dict[str, Any]) -> None:
+    conn = _connect()
+    try:
+        with _LOCK:
+            conn.execute(
+                "INSERT INTO audit_logs(actor, action, target_type, target_id, detail_json, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (actor, action, target_type, str(target_id), json.dumps(detail, ensure_ascii=False), time.time()),
+            )
+            conn.commit()
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- 聊天记录
+def chat_add(role: str, content: str, meta: dict[str, Any] | None = None) -> int:
+    conn = _connect()
+    try:
+        with _LOCK:
+            cur = conn.execute(
+                "INSERT INTO chat_messages(role, content, meta_json, created_at) VALUES (?, ?, ?, ?)",
+                (str(role), str(content), json.dumps(meta or {}, ensure_ascii=False), time.time()),
+            )
+            conn.commit()
+            return int(cur.lastrowid)
+    finally:
+        conn.close()
+
+
+def chat_history(limit: int = 40) -> list[dict[str, Any]]:
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM chat_messages ORDER BY id DESC LIMIT ?", (int(limit),)
+        ).fetchall()
+        out = []
+        for r in reversed(rows):
+            try:
+                meta = json.loads(r["meta_json"] or "{}")
+            except json.JSONDecodeError:
+                meta = {}
+            out.append({
+                "id": r["id"],
+                "role": r["role"],
+                "content": r["content"],
+                "meta": meta,
+                "created_at": r["created_at"],
+            })
+        return out
+    finally:
+        conn.close()
+
+
+def chat_clear() -> None:
+    conn = _connect()
+    try:
+        with _LOCK:
+            conn.execute("DELETE FROM chat_messages")
+            conn.execute("DELETE FROM chat_jobs")
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def chat_job_start(question: str) -> int:
+    conn = _connect()
+    try:
+        with _LOCK:
+            now = time.time()
+            cur = conn.execute(
+                "INSERT INTO chat_jobs(question, partial, status, created_at, updated_at) VALUES (?, '', 'running', ?, ?)",
+                (str(question), now, now),
+            )
+            conn.commit()
+            return int(cur.lastrowid)
+    finally:
+        conn.close()
+
+
+def chat_job_partial(jid: int, text: str) -> None:
+    conn = _connect()
+    try:
+        with _LOCK:
+            conn.execute(
+                "UPDATE chat_jobs SET partial = ?, updated_at = ? WHERE id = ?",
+                (str(text), time.time(), int(jid)),
+            )
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def chat_job_finish(jid: int, status: str, final: str | None, tools: list[dict[str, Any]] | None, error: str | None) -> None:
+    conn = _connect()
+    try:
+        with _LOCK:
+            conn.execute(
+                "UPDATE chat_jobs SET status = ?, final = ?, tools_json = ?, error = ?, updated_at = ? WHERE id = ?",
+                (
+                    str(status),
+                    final,
+                    json.dumps(tools or [], ensure_ascii=False, default=str),
+                    error,
+                    time.time(),
+                    int(jid),
+                ),
+            )
+            conn.commit()
+    finally:
+        conn.close()
+
+
+def chat_job_get(jid: int) -> dict[str, Any] | None:
+    conn = _connect()
+    try:
+        r = conn.execute("SELECT * FROM chat_jobs WHERE id = ?", (int(jid),)).fetchone()
+        if not r:
+            return None
+        try:
+            tools = json.loads(r["tools_json"] or "[]")
+        except json.JSONDecodeError:
+            tools = []
+        return {
+            "id": r["id"],
+            "question": r["question"],
+            "partial": r["partial"],
+            "final": r["final"],
+            "status": r["status"],
+            "tools": tools,
+            "error": r["error"],
+            "created_at": r["created_at"],
+        }
+    finally:
+        conn.close()

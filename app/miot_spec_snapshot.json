@@ -1,0 +1,5122 @@
+{
+"urn:miot-spec-v2:device:ab-wheel:0000A0D8:xiaomi-jfl001:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:ab-wheel:0000A0D8:xiaomi-jfl001:1"
+},
+"urn:miot-spec-v2:device:air-conditioner:0000A004:xiaomi-mc4:1": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "Current Firmware Version"
+},
+"vlist": {}
+},
+"10": {
+"events": {},
+"name": "增强",
+"props": {
+"1": "风速百分比",
+"2": "标准睡眠",
+"3": "定时",
+"4": "diy睡眠(仅用于释意)"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "Air Conditioner",
+"props": {
+"1": "开关",
+"10": "干燥功能",
+"11": "睡眠模式",
+"2": "模式",
+"3": "故障",
+"4": "设定温度",
+"5": "工作状态",
+"6": "设定湿度",
+"7": "ECO节能模式",
+"8": "负离子",
+"9": "辅热功能"
+},
+"vlist": {
+"2:2": "Cool",
+"2:3": "Dry",
+"2:4": "Fan",
+"2:5": "Heat"
+}
+},
+"3": {
+"events": {},
+"name": "Fan Control",
+"props": {
+"1": "开关",
+"2": "风机档位",
+"25": "上下扫风位置",
+"3": "左右摆风",
+"4": "上下摆风"
+},
+"vlist": {
+"2:0": "Auto",
+"2:1": "Level1",
+"2:2": "Level2",
+"2:3": "Level3",
+"2:4": "Level4",
+"2:5": "Level5",
+"2:6": "Level6",
+"2:7": "Level7"
+}
+},
+"4": {
+"events": {},
+"name": "Environment",
+"props": {
+"1": "相对湿度",
+"10": "VOC浓度",
+"2": "空气质量指数",
+"3": "空气质量状态",
+"4": "PM2.5 Density",
+"5": "PM10 Density",
+"6": "大气压强",
+"7": "温度",
+"8": "CO2浓度",
+"9": "TVOC浓度"
+},
+"vlist": {}
+},
+"5": {
+"events": {},
+"name": "Alarm",
+"props": {
+"1": "提示音",
+"2": "音量"
+},
+"vlist": {}
+},
+"6": {
+"events": {},
+"name": "Indicator Light",
+"props": {
+"1": "开关",
+"2": "模式",
+"3": "亮度",
+"4": "颜色",
+"5": "色温",
+"6": "流光功能",
+"7": "饱和度"
+},
+"vlist": {}
+},
+"7": {
+"events": {},
+"name": "Countdown",
+"props": {
+"1": "倒计时"
+},
+"vlist": {}
+},
+"8": {
+"events": {},
+"name": "电量管理",
+"props": {
+"1": "耗电量",
+"2": "强力省电",
+"3": "耗电量本次计数"
+},
+"vlist": {}
+},
+"9": {
+"events": {
+"1": "通知滤网脏堵\\/解除",
+"2": "故障事件上报",
+"3": "通知体检进程＆结果",
+"4": "通知自清洁进程&结果",
+"5": "机内按键1按下(开关开, 自动模式开机)",
+"6": "机内按键1释放(开关关, 关机)",
+"7": "通知机组采取了保护性动作",
+"8": "累计运行时长"
+},
+"name": "维护管理",
+"props": {
+"1": "自清洁开关",
+"2": "机组体检开关",
+"3": "故障",
+"4": "保护性动作信息",
+"5": "累计运行时长"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:air-conditioner:0000A004:xiaomi-mc4:1"
+},
+"urn:miot-spec-v2:device:air-conditioner:0000A004:xiaomi-mt1:1": {
+"services": {
+"2": {
+"events": {},
+"name": "空调",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+},
+"4": {
+"events": {},
+"name": "环境参数",
+"props": {
+"7": "温度"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:air-conditioner:0000A004:xiaomi-mt1:1"
+},
+"urn:miot-spec-v2:device:air-fryer:0000A0A4:careli-maf04:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "设备制造商",
+"2": "型号",
+"3": "编号",
+"4": "当前固件版本"
+},
+"vlist": {}
+},
+"2": {
+"events": {
+"1": "烹饪完成"
+},
+"name": "空气炸锅",
+"props": {
+"1": "工作状态",
+"2": "故障",
+"3": "烹饪时间",
+"4": "烹饪温度",
+"5": "剩余时间"
+},
+"vlist": {
+"1:0": "关机",
+"1:1": "待机",
+"1:2": "暂停",
+"1:3": "预约中",
+"1:4": "烹饪中",
+"1:5": "预热中",
+"1:6": "烹饪完成",
+"1:7": "预热完成",
+"1:8": "预热暂停",
+"1:9": "抽锅暂停",
+"2:0": "无错误",
+"2:1": "NTC断开",
+"2:2": "NTC短路"
+}
+},
+"3": {
+"events": {
+"1": "烹饪开始"
+},
+"name": "自定义服务",
+"props": {
+"1": "食谱id",
+"10": "抽锅翻动提醒",
+"11": "抽锅翻动提醒",
+"2": "食谱名称",
+"3": "工作时间",
+"4": "工作温度",
+"5": "预约时间",
+"6": "食材量",
+"7": "预热开关",
+"8": "预约剩余时间",
+"9": "食谱同步"
+},
+"vlist": {
+"10:0": "不翻锅",
+"10:2": "翻锅",
+"11:0": "禁用抽锅翻动设置",
+"11:1": "开启抽锅翻动设置",
+"6:0": "空",
+"6:1": "单层",
+"6:2": "双层",
+"6:3": "半锅",
+"6:4": "满锅",
+"7:1": "关",
+"7:2": "开"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:air-fryer:0000A0A4:careli-maf04:1"
+},
+"urn:miot-spec-v2:device:air-purifier:0000A007:zhimi-v6:1": {
+"services": {
+"2": {
+"events": {},
+"name": "空气净化器",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+},
+"3": {
+"events": {},
+"name": "环境参数",
+"props": {
+"2": "PM2.5 Density"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:air-purifier:0000A007:zhimi-v6:1"
+},
+"urn:miot-spec-v2:device:bath-heater:0000A028:yeelink-v3:1": {
+"services": {
+"2": {
+"events": {},
+"name": "Light",
+"props": {
+"1": "Switch Status"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:bath-heater:0000A028:yeelink-v3:1"
+},
+"urn:miot-spec-v2:device:camera:0000A01C:chuangmi-ipc021:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "企业标志",
+"2": "产品模型",
+"3": "设备id",
+"4": "固件版本"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "Camera Control",
+"props": {
+"1": "Switch Status",
+"2": "Image Rollover",
+"3": "Night Shot",
+"4": "Time Watermark",
+"5": "Wide Dynamic Range Mode",
+"6": "Glimmer Full Color",
+"7": "Recording Mode",
+"8": "Motion Tracking"
+},
+"vlist": {
+"3:0": "Auto",
+"3:1": "Off",
+"3:2": "On",
+"7:1": "Not Recording",
+"7:2": "All Record",
+"7:3": "Motion Record"
+}
+},
+"3": {
+"events": {},
+"name": "Camera Stream Management for Amazon Alexa",
+"props": {
+"1": "Stream Status",
+"2": "Video Codec Type",
+"3": "Video Attribute",
+"4": "Audio Codec Type",
+"5": "Audio Attribute",
+"6": "Authorization Type",
+"7": "Stream URL",
+"8": "Image Snapshot URL",
+"9": "Expiration Time"
+},
+"vlist": {
+"1:1": "Available",
+"1:2": "In use",
+"1:3": "Unavailable",
+"2:1": "H264",
+"3:0": "Auto",
+"3:1": "1920_1080_20",
+"3:2": "640_360_20",
+"4:1": "G711",
+"5:0": "8000_1_8_CONSTANT",
+"6:0": "DIGEST"
+}
+},
+"4": {
+"events": {},
+"name": "Camera Stream Management for Google Home",
+"props": {
+"1": "Video Codec Type",
+"2": "Video Attribute",
+"3": "Audio Codec Type",
+"4": "Audio Attribute",
+"5": "Stream URL"
+},
+"vlist": {
+"1:1": "HLS",
+"2:0": "Auto",
+"2:1": "1920_1080_20",
+"2:2": "640_360_20",
+"3:1": "G711",
+"4:0": "8000_1_8_CONSTANT"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:camera:0000A01C:chuangmi-ipc021:1"
+},
+"urn:miot-spec-v2:device:camera:0000A01C:midr-bw400:1": {
+"services": {
+"1": {
+"events": {},
+"name": "-01",
+"props": {
+"1": "制造商",
+"2": "model号",
+"3": "-Device ID",
+"4": "固件版本",
+"5": "SN号"
+},
+"vlist": {}
+},
+"10": {
+"events": {},
+"name": "视频流管理",
+"props": {
+"1": "视频编码器",
+"10": "会话ID",
+"11": "webrtc协议的offer参数",
+"12": "休眠状态参数",
+"2": "视频编码属性",
+"3": "音频编码器",
+"4": "音频编码属性",
+"5": "认证类型",
+"6": "流地址",
+"7": "快照",
+"8": "有效时间",
+"9": "流状态"
+},
+"vlist": {
+"1:1": "H264",
+"1:2": "MPEG",
+"1:3": "MPEG2",
+"1:4": "MP4",
+"2:1": "1920_1080_30",
+"2:2": "1280_720_30",
+"2:3": "1024_768_30",
+"3:1": "PCMU",
+"3:2": "PCMA",
+"3:3": "OPUS",
+"3:4": "MSBC",
+"3:5": "AMR",
+"4:0": "Default",
+"4:1": "44100_2_16_VARIABLE",
+"4:2": "8000_1_8_CONSTANT",
+"5:0": "None",
+"5:1": "Basic",
+"5:2": "Digest",
+"9:1": "Available",
+"9:2": "In use",
+"9:3": "Unavailable"
+}
+},
+"11": {
+"events": {},
+"name": "视频流管理",
+"props": {
+"1": "视频编码器",
+"10": "休眠状态参数",
+"2": "视频编码属性",
+"3": "音频编码器",
+"4": "音频编码属性",
+"5": "流地址",
+"6": "流接受者ID",
+"7": "流Token",
+"8": "有效时间",
+"9": "流状态"
+},
+"vlist": {
+"1:1": "H264",
+"1:2": "MPEG",
+"1:3": "MPEG2",
+"1:4": "MP4",
+"2:1": "1920_1080_30",
+"2:2": "1280_720_30",
+"2:3": "1024_768_30",
+"3:1": "PCMU",
+"3:2": "PCMA",
+"3:3": "OPUS",
+"3:4": "MSBC",
+"3:5": "AMR",
+"4:0": "Default",
+"4:1": "44100_2_16_VARIABLE",
+"4:2": "8000_1_8_CONSTANT",
+"9:1": "Available",
+"9:2": "In use",
+"9:3": "Unavailable"
+}
+},
+"12": {
+"events": {
+"1": "温度过低",
+"2": "温度过高",
+"3": "PIR误触发",
+"4": "OTA电量低",
+"5": "电量低于5%",
+"6": "太阳能充电统计"
+},
+"name": "70mai ipc自定义功能",
+"props": {
+"1": "夜视功能",
+"12": "隐私区域",
+"13": "设备Sensor核唤醒状态",
+"14": "本地视频存储位置",
+"15": "工作模式",
+"16": "隐私区域开关",
+"17": "移动侦测开关",
+"2": "全彩夜视（WhiteLight Mode）白光灯亮度",
+"22": "移动侦测间隔",
+"23": "充电统计",
+"24": "网络信号强度",
+"25": "心跳间隔",
+"26": "已绑定中继信息（model, did）",
+"3": "最大拍摄时长",
+"4": "人形检测模式",
+"5": "移动侦测定时周期"
+},
+"vlist": {
+"13:0": "Power Off",
+"13:1": "Wake Up",
+"14:0": "IP Camera",
+"14:1": "Base Station",
+"15:0": "User Mode",
+"15:1": "Debug Mode",
+"15:2": "Eng Mode",
+"1:0": "Off",
+"1:1": "IR Mode",
+"1:2": "WhiteLight Mode",
+"22:0": "0 Second",
+"22:1": "10 Second",
+"22:2": "30 Second",
+"22:3": "60 Second",
+"22:4": "180 Second",
+"3:0": "10 Seconds",
+"3:1": "30 Seconds",
+"3:2": "60 Seconds",
+"3:3": "120 Seconds",
+"4:0": "Immdiately",
+"4:1": "3 Seconds Stay",
+"4:2": "6 Seconds Stay"
+}
+},
+"2": {
+"events": {},
+"name": "开关状态",
+"props": {
+"1": "Switch Status",
+"2": "图像旋转",
+"3": "时间水印",
+"4": "宽动态范围模式",
+"5": "高动态范围模式",
+"6": "录像模式",
+"7": "本地存储",
+"8": "自动声光报警开关",
+"9": "手动声光报警开关"
+},
+"vlist": {
+"6:0": "无存储",
+"6:1": "Motion Record",
+"6:2": "All Record"
+}
+},
+"3": {
+"events": {},
+"name": "指示灯",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+},
+"4": {
+"events": {},
+"name": "存储卡管理",
+"props": {
+"1": "工作状态",
+"2": "存储总空间（KByte）",
+"3": "存储剩余空间（KByte）",
+"4": "存储已用空间（KByte）"
+},
+"vlist": {
+"1:0": "正常",
+"1:1": "格式化中（SD卡）",
+"1:2": "异常",
+"1:3": "不存在（SD卡）",
+"1:4": "已弹出（SD卡）",
+"1:5": "容量低（SD卡）",
+"1:6": "级别低（SD卡）",
+"1:7": "格式不兼容（SD卡）",
+"1:8": "写入速度慢（SD卡）"
+}
+},
+"5": {
+"events": {},
+"name": "移动侦测",
+"props": {
+"1": "看家助手",
+"2": "报警时间间隔",
+"3": "移动侦测灵敏度"
+},
+"vlist": {
+"3:0": "Low",
+"3:1": "Middle",
+"3:2": "High"
+}
+},
+"6": {
+"events": {},
+"name": "扬声器",
+"props": {
+"1": "静音",
+"2": "音量"
+},
+"vlist": {}
+},
+"7": {
+"events": {
+"1": "识别到画面变动",
+"2": "有人出现了",
+"3": "识别到车辆",
+"4": "包裹出现",
+"5": "有宠物出现"
+},
+"name": "AI检测",
+"props": {
+"1": "人脸检测功能开关",
+"2": "身份ID",
+"3": "宠物检测开关",
+"4": "人形检测开关",
+"5": "物品识别",
+"6": "车辆识别",
+"7": "识别区域",
+"8": "识别区域开关",
+"9": "当前时间（unix timestamp）"
+},
+"vlist": {}
+},
+"8": {
+"events": {},
+"name": "白光灯",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+},
+"9": {
+"events": {
+"1": "电量低于10%"
+},
+"name": "电池",
+"props": {
+"1": "电池电量",
+"2": "电池充电状态"
+},
+"vlist": {
+"2:1": "Type-C充电中",
+"2:2": "未充电",
+"2:3": "无法充电",
+"2:4": "太阳能充电中"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:camera:0000A01C:midr-bw400:1"
+},
+"urn:miot-spec-v2:device:camera:0000A01C:mxiang-c500ch:1:0000D070": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "企业标志",
+"2": "产品模型",
+"3": "设备ID",
+"4": "固件版本号",
+"5": "SN码"
+},
+"vlist": {}
+},
+"10": {
+"events": {
+"1": "进入常看位置",
+"2": "离开常看位置"
+},
+"name": "摄像机常看位置配置",
+"props": {
+"1": "常看位置配置",
+"2": "激活常看位置"
+},
+"vlist": {}
+},
+"11": {
+"events": {
+"1": "开始巡航",
+"2": "结束巡航"
+},
+"name": "巡航",
+"props": {
+"1": "巡航功能开关",
+"2": "巡航周期",
+"3": "巡航开始时间",
+"4": "巡航结束时间",
+"5": "重复项（日期）",
+"6": "巡航模式",
+"7": "巡航位置"
+},
+"vlist": {
+"6:0": "全景巡航",
+"6:1": "定点巡航"
+}
+},
+"12": {
+"events": {},
+"name": "按键通话",
+"props": {
+"1": "按键通话功能开关",
+"2": "通话状态"
+},
+"vlist": {
+"2:0": "设备端主动挂断",
+"2:1": "呼叫中",
+"2:2": "手机端和摄像头正在通话中"
+}
+},
+"13": {
+"events": {
+"1": "重点区域有人出入",
+"2": "宝宝睡醒",
+"3": "长时间无人移动"
+},
+"name": "智能看护",
+"props": {
+"1": "智能看护",
+"2": "看护区域",
+"3": "看护场景",
+"4": "智能看护时间段"
+},
+"vlist": {
+"3:0": "重点区域监测",
+"3:1": "宝宝睡眠监测",
+"3:2": "长时间无人移动"
+}
+},
+"14": {
+"events": {},
+"name": "摄像机云服务",
+"props": {
+"1": "连续画面时长",
+"2": "会员分片数",
+"3": "非会员分片数"
+},
+"vlist": {}
+},
+"15": {
+"events": {},
+"name": "IDM",
+"props": {
+"1": "IDM报警投屏开关",
+"2": "触发IDM投屏的事件",
+"3": "投屏的设备",
+"4": "idm-hashid",
+"5": "生效时间"
+},
+"vlist": {}
+},
+"16": {
+"events": {},
+"name": "白光灯",
+"props": {
+"1": "开关",
+"2": "亮度"
+},
+"vlist": {}
+},
+"17": {
+"events": {
+"1": "有人进入围栏",
+"2": "有人离开围栏"
+},
+"name": "虚拟围栏",
+"props": {
+"1": "虚拟围栏开关",
+"2": "虚拟围栏区域",
+"3": "有人进入围栏开关",
+"4": "有人离开围栏开关"
+},
+"vlist": {}
+},
+"18": {
+"events": {},
+"name": "其他服务",
+"props": {
+"1": "hl-camera-switch",
+"2": "球机开关",
+"3": "枪机开关",
+"4": "虚拟围栏画框显示"
+},
+"vlist": {
+"1:0": "All-off",
+"1:1": "Box-on-dome-off",
+"1:2": "Box-off-dome-on",
+"1:3": "All-on"
+}
+},
+"2": {
+"events": {
+"1": "开启夜视模式",
+"2": "关闭夜视模式"
+},
+"name": "摄像机控制",
+"props": {
+"1": "开关",
+"10": "智能画框",
+"11": "录制模式",
+"12": "本地存储",
+"13": "高动态范围模式",
+"14": "图像畸变矫正",
+"15": "自动声光报警开关",
+"16": "手动声光报警开关",
+"2": "云台控制",
+"3": "夜视功能",
+"4": "图像翻转",
+"5": "时间水印",
+"6": "宽动态范围模式",
+"7": "微光全彩",
+"8": "移动追踪",
+"9": "人形追踪"
+},
+"vlist": {
+"11:0": "不录制",
+"11:1": "录制移动画面",
+"11:2": "始终录制",
+"3:0": "关闭",
+"3:1": "打开",
+"3:2": "自动"
+}
+},
+"3": {
+"events": {},
+"name": "存储卡管理",
+"props": {
+"1": "存储卡状态",
+"2": "存储卡总空间",
+"3": "存储卡剩余空间",
+"4": "存储卡已用空间",
+"5": "弹窗是否弹出过",
+"6": "剩余录制视频时长"
+},
+"vlist": {}
+},
+"4": {
+"events": {},
+"name": "指示灯",
+"props": {
+"1": "指示灯开关"
+},
+"vlist": {}
+},
+"5": {
+"events": {},
+"name": "移动侦测",
+"props": {
+"1": "看家助手",
+"2": "报警时间间隔",
+"3": "移动侦测灵敏度",
+"4": "移动侦测报警开始时间",
+"5": "移动侦测报警结束时间",
+"6": "看家时间段重复项"
+},
+"vlist": {
+"3:0": "低",
+"3:1": "中",
+"3:2": "高"
+}
+},
+"6": {
+"events": {},
+"name": "扬声器",
+"props": {
+"1": "音量",
+"2": "静音"
+},
+"vlist": {}
+},
+"7": {
+"events": {},
+"name": "麦克风",
+"props": {
+"1": "麦克风音量",
+"2": "麦克风静音"
+},
+"vlist": {}
+},
+"8": {
+"events": {
+"1": "识别到宝宝哭声事件",
+"10": "识别到咳嗽",
+"11": "识别到越界",
+"2": "识别到手势事件",
+"3": "识别到宠物事件",
+"4": "识别到画面变动",
+"5": "识别到人脸\\/人形事件",
+"6": "有物品出现",
+"7": "较大声响",
+"8": "识别到车辆",
+"9": "检测到跌倒"
+},
+"name": "AI检测",
+"props": {
+"1": "人脸检测功能开关",
+"10": "物品识别",
+"11": "物品类型",
+"12": "当前时间",
+"13": "车辆识别",
+"14": "检测车辆模式",
+"15": "检测有人靠近车辆模式",
+"16": "识别区域",
+"17": "识别区域激活",
+"18": "识别区域画框",
+"19": "咳嗽检测开关",
+"2": "人脸识别标记",
+"20": "响声检测开关",
+"21": "宠物追踪功能开关",
+"22": "区域检测功能开关",
+"23": "哭声检测灵敏度",
+"3": "宠物检测开关",
+"4": "手势检测开关",
+"5": "识别到手势名称",
+"6": "人形检测开关",
+"7": "画面变动检测",
+"8": "哭声检测开关",
+"9": "宠物种类"
+},
+"vlist": {
+"11:0": "箱子",
+"11:1": "快递",
+"23:0": "Low",
+"23:1": "Middle",
+"23:2": "High",
+"5:0": "Yeah",
+"5:1": "Ok",
+"5:2": "手掌",
+"9:0": "猫",
+"9:1": "狗"
+}
+},
+"9": {
+"events": {},
+"name": "P2P视频流",
+"props": {
+"1": "视频编码",
+"10": "对讲方式",
+"2": "音频编码",
+"3": "录制音频位宽",
+"4": "录制音频采样率",
+"5": "录制音频单双通道",
+"6": "对讲编码格式",
+"7": "畸变纠正参数比例-宽",
+"8": "畸变纠正参数比例-高",
+"9": "视频画质\\/分辨率"
+},
+"vlist": {
+"10:0": "双向对讲",
+"10:1": "单向对讲",
+"1:0": "H264",
+"1:1": "H265",
+"2:0": "G711A",
+"2:1": "ACC",
+"2:2": "OPUS",
+"2:3": "PCM",
+"3:0": "8",
+"3:1": "16",
+"4:0": "8",
+"4:1": "16",
+"4:2": "32",
+"4:3": "48",
+"5:0": "单声道",
+"5:1": "双声道",
+"6:0": "G711A",
+"6:1": "ACC",
+"6:2": "OPUS",
+"6:3": "PCM",
+"9:0": "360",
+"9:1": "480",
+"9:2": "720",
+"9:3": "1080",
+"9:4": "1296",
+"9:5": "1440"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:camera:0000A01C:mxiang-c500ch:1:0000D070"
+},
+"urn:miot-spec-v2:device:ceiling-fan:0000A059:yeelink-vf1:1": {
+"services": {
+"2": {
+"events": {},
+"name": "Ceiling Fan",
+"props": {
+"1": "Switch Status"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:ceiling-fan:0000A059:yeelink-vf1:1"
+},
+"urn:miot-spec-v2:device:control-panel:0000A099:xiaomi-86v1:1": {
+"services": {
+"5": {
+"events": {},
+"name": "智能音箱",
+"props": {
+"3": "睡眠模式"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:control-panel:0000A099:xiaomi-86v1:1"
+},
+"urn:miot-spec-v2:device:cooker:0000A00B:chunmi-eh402:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "企业标志",
+"2": "产品模型",
+"3": "设备id",
+"4": "固件版本"
+},
+"vlist": {}
+},
+"2": {
+"events": {
+"1": "烹饪完成"
+},
+"name": "电饭煲",
+"props": {
+"1": "工作状态",
+"2": "烹饪模式",
+"3": "温度",
+"4": "自动保温功能",
+"5": "剩余时间"
+},
+"vlist": {
+"1:1": "待机中",
+"1:2": "烹饪中",
+"1:3": "保温中",
+"1:4": "预约中",
+"2:1": "精煮",
+"2:2": "快煮",
+"2:3": "煮粥",
+"2:4": "保温"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:cooker:0000A00B:chunmi-eh402:1"
+},
+"urn:miot-spec-v2:device:curtain:0000A00C:lumi-aq2:1": {
+"services": {
+"2": {
+"events": {},
+"name": "Curtain",
+"props": {
+"1": "Status",
+"3": "Current Position",
+"4": "Target Position"
+},
+"vlist": {
+"1:1": "Opening",
+"1:2": "Closing",
+"1:3": "Obstacle Stop",
+"1:4": "Stop"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:curtain:0000A00C:lumi-aq2:1"
+},
+"urn:miot-spec-v2:device:curtain:0000A00C:lumi-hagl08:1": {
+"services": {
+"2": {
+"events": {},
+"name": "窗帘",
+"props": {
+"3": "当前位置"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:curtain:0000A00C:lumi-hagl08:1"
+},
+"urn:miot-spec-v2:device:electric-blanket:0000A069:qushui-mj1:2": {
+"services": {
+"2": {
+"events": {},
+"name": "电热毯",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:electric-blanket:0000A069:qushui-mj1:2"
+},
+"urn:miot-spec-v2:device:electric-power:0000A0BA:njcuk-ap01:2": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device ID",
+"4": "Current Firmware Version",
+"5": "Serial Number"
+},
+"vlist": {}
+},
+"3": {
+"events": {},
+"name": "screen",
+"props": {
+"1": "backlight",
+"2": "screenoff-while-idle",
+"5": "location-province",
+"6": "location-city",
+"8": "location-id"
+},
+"vlist": {
+"2:0": "OFF",
+"2:1": "1",
+"2:2": "10",
+"2:3": "30"
+}
+},
+"4": {
+"events": {},
+"name": "charger",
+"props": {
+"1": "scene-mode",
+"14": "protocol-ctl-extend",
+"15": "customize-param",
+"17": "protocol-ctl-v-two"
+},
+"vlist": {
+"15:0": "C0-0",
+"15:100": "C0-100",
+"15:11520": "C45-0",
+"15:11535": "C45-15",
+"15:11540": "C45-20",
+"15:11553": "C45-33",
+"15:11565": "C45-45",
+"15:15": "C0-15",
+"15:17152": "C67-0",
+"15:17167": "C67-15",
+"15:17172": "C67-20",
+"15:17185": "C67-33",
+"15:20": "C0-20",
+"15:20480": "C80-0",
+"15:20495": "C80-15",
+"15:20500": "C80-20",
+"15:25600": "C100-0",
+"15:33": "C0-33",
+"15:3840": "C15-0",
+"15:3855": "C15-15",
+"15:3860": "C15-20",
+"15:3873": "C15-33",
+"15:3885": "C15-45",
+"15:3907": "C15-67",
+"15:3920": "C15-80",
+"15:45": "C0-45",
+"15:5120": "C20-0",
+"15:5135": "C20-15",
+"15:5140": "C20-20",
+"15:5153": "C20-33",
+"15:5165": "C20-45",
+"15:5187": "C20-67",
+"15:5200": "C20-80",
+"15:67": "C0-67",
+"15:80": "C0-80",
+"15:8448": "C33-0",
+"15:8463": "C33-15",
+"15:8468": "C33-20",
+"15:8481": "C33-33",
+"15:8493": "C33-45",
+"15:8515": "C33-67",
+"1:1": "AI",
+"1:2": "Single",
+"1:3": "Balance",
+"1:4": "Customize"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:electric-power:0000A0BA:njcuk-ap01:2"
+},
+"urn:miot-spec-v2:device:electric-steamer:0000A0C9:xiaomi-mes01:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"2": {
+"events": {
+"1": "烹饪开始",
+"2": "烹饪完成",
+"3": "缺水",
+"4": "保温完成"
+},
+"name": "电蒸锅",
+"props": {
+"1": "工作状态",
+"10": "保温剩余时间",
+"11": "自动保温功能",
+"12": "食谱同步",
+"2": "故障",
+"3": "模式",
+"4": "设定温度",
+"5": "目标时间",
+"6": "剩余时间",
+"7": "食谱id",
+"8": "预约剩余时间",
+"9": "保温时间"
+},
+"vlist": {
+"1:0": "关机",
+"1:1": "待机",
+"1:2": "暂停中",
+"1:3": "预约中",
+"1:4": "烹饪中",
+"1:5": "烹饪完成",
+"1:6": "保温中",
+"1:7": "保温完成",
+"1:8": "保温暂停",
+"1:9": "加水提醒",
+"2:0": "无故障",
+"2:1": "NTC断开",
+"2:2": "NTC短路",
+"3:0": "自选",
+"3:1": "蒸",
+"3:2": "炖",
+"3:3": "酸奶",
+"3:4": "保温"
+}
+},
+"3": {
+"events": {
+"1": "自检完成"
+},
+"name": "自检服务",
+"props": {
+"1": "自检项",
+"2": "自检和手检结果",
+"3": "当前手动检测结果"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:electric-steamer:0000A0C9:xiaomi-mes01:1"
+},
+"urn:miot-spec-v2:device:fan:0000A005:dmaker-p5:1": {
+"services": {
+"2": {
+"events": {},
+"name": "风扇 ",
+"props": {
+"1": "開關",
+"3": "模式"
+},
+"vlist": {
+"3:0": "自然風",
+"3:1": "直吹風"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:fan:0000A005:dmaker-p5:1"
+},
+"urn:miot-spec-v2:device:fan:0000A005:zhimi-za5:4": {
+"services": {
+"2": {
+"events": {},
+"name": "风扇",
+"props": {
+"1": "開關"
+},
+"vlist": {}
+},
+"6": {
+"events": {},
+"name": "用户自定义服务",
+"props": {
+"10": "溫感模式"
+},
+"vlist": {}
+},
+"7": {
+"events": {},
+"name": "环境参数",
+"props": {
+"7": "溫度"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:fan:0000A005:zhimi-za5:4"
+},
+"urn:miot-spec-v2:device:fish-tank:0000A0A2:hfjh-m100:3": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"10": {
+"events": {},
+"name": "物理滤材",
+"props": {
+"1": "滤芯剩余寿命",
+"2": "滤芯剩余时间"
+},
+"vlist": {}
+},
+"11": {
+"events": {},
+"name": "生化滤材",
+"props": {
+"1": "滤芯剩余寿命",
+"2": "滤芯剩余时间"
+},
+"vlist": {}
+},
+"12": {
+"events": {},
+"name": "异常卡片",
+"props": {
+"1": "Trigger Status",
+"3": "今日不再提醒状态：同上"
+},
+"vlist": {}
+},
+"13": {
+"events": {},
+"name": "提示音",
+"props": {
+"1": "提示音"
+},
+"vlist": {}
+},
+"14": {
+"events": {},
+"name": "指示灯",
+"props": {
+"1": "灯光",
+"2": "亮度"
+},
+"vlist": {
+"2:0": "低亮度",
+"2:1": "中亮度",
+"2:2": "高亮度"
+}
+},
+"15": {
+"events": {},
+"name": "灯",
+"props": {
+"1": "灯光开关",
+"2": "模式",
+"3": "亮度",
+"5": "流光速度挡位"
+},
+"vlist": {
+"2:0": "日光",
+"2:1": "流光",
+"2:2": "水草灯",
+"2:3": "彩光1",
+"2:4": "彩光2",
+"2:5": "彩光3",
+"2:6": "彩光4",
+"2:7": "夜灯",
+"2:8": "彩光5",
+"5:0": "低速",
+"5:1": "中速",
+"5:2": "高速"
+}
+},
+"16": {
+"events": {},
+"name": "物理控制锁",
+"props": {
+"1": "物理控制锁"
+},
+"vlist": {}
+},
+"17": {
+"events": {},
+"name": "设备信息自定义",
+"props": {
+"1": "配网时间戳\\t"
+},
+"vlist": {}
+},
+"18": {
+"events": {
+"1": "已锁屏",
+"2": "屏幕使用达到指定时长"
+},
+"name": "显示屏",
+"props": {
+"1": "开关",
+"2": "亮度",
+"3": "展示状态",
+"4": "自动息屏",
+"5": "自动屏幕亮度",
+"6": "自动息屏时间",
+"7": "使用时长",
+"8": "屏幕同步"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "鱼缸",
+"props": {
+"1": "开关",
+"2": "水泵开关",
+"3": "水泵挡位",
+"4": "鱼缸当前温度",
+"5": "出粮量",
+"6": "水泵状态"
+},
+"vlist": {
+"3:0": "一挡",
+"3:1": "二挡",
+"3:2": "三挡",
+"6:0": "未连接",
+"6:1": "关闭",
+"6:2": "开启",
+"6:3": "低水位",
+"6:4": "堵转",
+"6:5": "故障"
+}
+},
+"4": {
+"events": {
+"1": "水草灯使用过长时间提醒"
+},
+"name": "自定义灯光内容",
+"props": {
+"1": "灯光模式列表，格式[日光,流光,水草灯,彩光色值-序号-名字,彩光色值-序号-名字,夜灯]",
+"2": "灯光编辑开关",
+"4": "当日水草灯的使用时间",
+"5": "预览灯光颜色（RGB）",
+"6": "预览灯光亮度",
+"7": "翻盖熄灯开关"
+},
+"vlist": {}
+},
+"5": {
+"events": {
+"1": "水泵过滤棉清洗提醒（次\\/720小时）"
+},
+"name": "自定义水泵内容",
+"props": {
+"2": "温度探头状态",
+"3": "水泵运行电流值",
+"4": "水泵运行时长，累计720小时就重置"
+},
+"vlist": {
+"2:0": "未连接",
+"2:1": "工作中",
+"2:2": "故障"
+}
+},
+"6": {
+"events": {
+"1": "喂食记录"
+},
+"name": "自定义喂食器内容",
+"props": {
+"1": "喂食器状态",
+"10": "喂食保护生效与否",
+"11": "喂食保护时长",
+"2": "今日喂食份数",
+"3": "喂食保护开关，水泵暂停3分钟",
+"4": "喂食操作方式",
+"5": "喂食目标份数",
+"6": "喂食成功份数",
+"8": "喂食当前时间",
+"9": "错误码"
+},
+"vlist": {
+"10:0": "未保护",
+"10:1": "保护中",
+"1:0": "空闲",
+"1:1": "喂食中 ",
+"4:0": "按键",
+"4:1": "远程",
+"9:0": "成功",
+"9:1": "超时",
+"9:2": "设备关机"
+}
+},
+"7": {
+"events": {},
+"name": "勿扰",
+"props": {
+"1": "勿扰",
+"2": "启用时间段(格式为：'00:00:00-00:00:00')"
+},
+"vlist": {}
+},
+"8": {
+"events": {
+"1": "手动关闭提醒"
+},
+"name": "自定义勿扰模式内容",
+"props": {
+"10": "勿扰模式-是否生效",
+"3": "重复周期 1是星期一",
+"4": "灯光状态-开关",
+"5": "灯光状态-模式",
+"6": "灯光状态-亮度",
+"7": "流光速度挡位",
+"8": "水泵状态-开关",
+"9": "水泵状态-流量"
+},
+"vlist": {
+"5:0": "Day",
+"5:1": "Flow",
+"5:2": "Grass",
+"5:3": "Color1",
+"5:4": "Color2",
+"5:5": "Color3",
+"5:6": "Color4",
+"5:7": "Night",
+"5:8": "Color5",
+"7:0": "低速",
+"7:1": "中速",
+"7:2": "高速",
+"9:0": "一挡",
+"9:1": "二挡",
+"9:2": "三挡"
+}
+},
+"9": {
+"events": {
+"1": "温度提醒"
+},
+"name": "自定义鱼缸内容",
+"props": {
+"3": "温度提醒开关",
+"4": "最低提醒温度",
+"5": "最高温度提醒",
+"6": "温度提醒类型"
+},
+"vlist": {
+"6:1": "超过最高温度",
+"6:2": "低于最低温度"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:fish-tank:0000A0A2:hfjh-m100:3"
+},
+"urn:miot-spec-v2:device:foot-bath:0000A08D:hith-q2:1": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "Current Firmware Version"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "Foot Bath",
+"props": {
+"1": "Switch Status",
+"2": "Mode",
+"3": "Target Time",
+"4": "Left Time",
+"5": "Target Temperature",
+"6": "Temperature"
+},
+"vlist": {
+"2:0": "User Define",
+"2:1": "Sleep",
+"2:2": "Warm",
+"2:3": "Resist Tiredness"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:foot-bath:0000A08D:hith-q2:1"
+},
+"urn:miot-spec-v2:device:gateway:0000A019:lumi-mcn001:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"2": {
+"events": {
+"1": "网络发生变化"
+},
+"name": "网关",
+"props": {
+"1": "接入方式",
+"2": "IP地址",
+"3": "WiFi网络名称(写权限无效)",
+"4": "当前时间:Unix 时间戳，单位:秒",
+"5": "Access Mode"
+},
+"vlist": {
+"1:0": "有线",
+"1:1": "2.4G 无线",
+"1:2": "5G 无线"
+}
+},
+"4": {
+"events": {
+"1": "单击",
+"2": "双击",
+"3": "长按"
+},
+"name": "网关按键",
+"props": {},
+"vlist": {}
+},
+"6": {
+"events": {},
+"name": "指示灯与勿扰模式配置",
+"props": {
+"1": "勿扰模式状态(开\\/关)",
+"2": "生效时间段(格式:21:00-09:00)",
+"3": "指示灯亮度"
+},
+"vlist": {
+"1:0": "Close",
+"1:1": "Open"
+}
+},
+"7": {
+"events": {
+"1": "网关防误删功能开启后，尝试长按10s重置键上报该事件"
+},
+"name": "网关防误删功能",
+"props": {
+"1": "网关防误删状态"
+},
+"vlist": {
+"1:0": "Close",
+"1:1": "Open"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:gateway:0000A019:lumi-mcn001:1"
+},
+"urn:miot-spec-v2:device:gateway:0000A019:lumi-mgl03:2": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "Current Firmware Version"
+},
+"vlist": {}
+},
+"3": {
+"events": {},
+"name": "警戒报警功能",
+"props": {
+"1": "守護模式",
+"10": "基础报警持续时长",
+"11": "基础报警音量",
+"12": "在家警戒延时生效时长",
+"13": "在家报警持续时长",
+"14": "在家报警音量",
+"15": "离家警戒延时时长",
+"16": "离线报警持续时长",
+"17": "离家报警音量",
+"18": "睡眠警戒延时时长",
+"19": "睡眠报警持续时长",
+"2": "进入基础警戒模式",
+"20": "睡眠报警音量",
+"21": "网关自带的目标警戒模式。homekit功能需要用到该属性。",
+"3": "用户自定义警戒模式1",
+"4": "用户自定义警戒模式2",
+"5": "用户自定义警戒模式3",
+"6": "用户自定义警戒模式4",
+"7": "用户自定义警戒模式5",
+"8": "用户自定义警戒模式6",
+"9": "基础警戒延时生效时长"
+},
+"vlist": {
+"11:0": "静音",
+"11:1": "低音量",
+"11:2": "中音量",
+"11:3": "高音量",
+"14:0": "静音",
+"14:1": "低音量",
+"14:2": "中音量",
+"14:3": "高音量",
+"17:0": "静音",
+"17:1": "低音量",
+"17:2": "中音量",
+"17:3": "高音量",
+"1:0": "basic_arming",
+"1:1": "home_arming",
+"1:2": "away_arming",
+"1:3": "sleep_arming",
+"20:0": "静音",
+"20:1": "低音量",
+"20:2": "中音量",
+"20:3": "高音量",
+"21:0": "basic_arming",
+"21:1": "home_arming",
+"21:2": "away_arming",
+"21:3": "sleep_arming",
+"2:1": "home_arming",
+"2:2": "away_arming",
+"2:3": "sleep_arming",
+"3:0": "关闭",
+"3:1": "开启",
+"4:0": "关闭",
+"4:1": "开启",
+"5:0": "关闭",
+"5:1": "开启",
+"6:0": "关闭",
+"6:1": "开启",
+"7:0": "关闭",
+"7:1": "开启",
+"8:0": "关闭",
+"8:1": "开启"
+}
+},
+"4": {
+"events": {},
+"name": "网关按键",
+"props": {
+"1": "网关按键"
+},
+"vlist": {
+"1:1": "single_click",
+"1:10": "shock_click_10_times",
+"1:16": "long_press_5s",
+"1:2": "shock_click_2_times",
+"1:21": "long_press_10s",
+"1:3": "shock_click_3_times"
+}
+},
+"6": {
+"events": {},
+"name": "指示灯",
+"props": {
+"6": "RGB指示灯。设置为0，关蓝灯常亮和蓝灯闪烁状态；设置为1，指示灯按正常逻辑显示"
+},
+"vlist": {
+"6:0": "关蓝灯常亮和蓝灯闪烁状态",
+"6:1": "指示灯按正常逻辑显示"
+}
+},
+"7": {
+"events": {
+"1": "网关防误删功能开启后,长按10s上报该事件.",
+"2": "绑定homekit后上报该事件"
+},
+"name": "网关防误删功能",
+"props": {
+"1": "网关防误删功能开关"
+},
+"vlist": {
+"1:0": "关闭",
+"1:1": "开启"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:gateway:0000A019:lumi-mgl03:2"
+},
+"urn:miot-spec-v2:device:gateway:0000A019:qdhkl-b19:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "网关",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:gateway:0000A019:qdhkl-b19:1"
+},
+"urn:miot-spec-v2:device:gateway:0000A019:xiaomi-hub1:3": {
+"services": {
+"4": {
+"events": {
+"1": "虚拟事件发生"
+},
+"name": "虚拟服务",
+"props": {
+"1": "事件名称"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:gateway:0000A019:xiaomi-hub1:3"
+},
+"urn:miot-spec-v2:device:humidifier:0000A00E:deerma-mjjsq:5": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "企业标志",
+"2": "产品模型",
+"3": "设备id",
+"4": "固件版本"
+},
+"vlist": {}
+},
+"2": {
+"events": {
+"1": "缺水"
+},
+"name": "加湿器",
+"props": {
+"1": "开关",
+"2": "风机档位",
+"3": "设定湿度"
+},
+"vlist": {
+"2:1": "一档",
+"2:2": "二档",
+"2:3": "三档",
+"2:4": "恒湿"
+}
+},
+"3": {
+"events": {},
+"name": "环境参数",
+"props": {
+"1": "相对湿度",
+"2": "温度",
+"3": "设定湿度"
+},
+"vlist": {}
+},
+"4": {
+"events": {},
+"name": "提示音",
+"props": {
+"1": "提示音"
+},
+"vlist": {}
+},
+"5": {
+"events": {},
+"name": "指示灯",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:humidifier:0000A00E:deerma-mjjsq:5"
+},
+"urn:miot-spec-v2:device:illumination-sensor:0000A029:lumi-mgl01:1:0000C80C": {
+"services": {
+"2": {
+"events": {},
+"name": "小米米家光線感應器",
+"props": {
+"1": "亮度"
+},
+"vlist": {}
+},
+"4": {
+"events": {},
+"name": "電池信息",
+"props": {
+"1": "電池電量"
+},
+"vlist": {
+"1:1": "充足",
+"1:2": "低"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:illumination-sensor:0000A029:lumi-mgl01:1:0000C80C"
+},
+"urn:miot-spec-v2:device:ir-remote-control:0000A025:chuangmi-v2:1": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "Current Firmware Version"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:ir-remote-control:0000A025:chuangmi-v2:1"
+},
+"urn:miot-spec-v2:device:light:0000A001:dreame-r2229:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "灯",
+"props": {
+"1": "开关",
+"2": "模式",
+"3": "亮度",
+"5": "色温"
+},
+"vlist": {
+"2:0": "无特殊设定模式",
+"2:1": "电脑模式",
+"2:2": "办公模式",
+"2:255": "娱乐模式",
+"2:3": "温馨",
+"2:4": "夜灯"
+}
+},
+"3": {
+"events": {},
+"name": "性格",
+"props": {
+"1": "情绪",
+"2": "生日",
+"3": "性格"
+},
+"vlist": {
+"3:1": "Sticky",
+"3:2": "Noble"
+}
+},
+"4": {
+"events": {},
+"name": "灯光模式",
+"props": {
+"1": "灯光模式信息",
+"2": "灯光模式ID"
+},
+"vlist": {}
+},
+"5": {
+"events": {},
+"name": "灯光动作",
+"props": {
+"1": "动作信息",
+"2": "动作id",
+"3": "动作列表"
+},
+"vlist": {}
+},
+"6": {
+"events": {},
+"name": "定时",
+"props": {
+"1": "时区",
+"2": "定时开关列表",
+"3": "定时任务id",
+"4": "延时开关",
+"5": "设置的延时时长",
+"6": "延时剩余时间"
+},
+"vlist": {
+"4:0": "Closed",
+"4:1": "Opened"
+}
+},
+"7": {
+"events": {},
+"name": "互动",
+"props": {
+"1": "互动开关",
+"2": "互动手势",
+"3": "跟随开关"
+},
+"vlist": {
+"1:0": "Closed",
+"1:1": "Opend",
+"2:0": "None",
+"2:1": "Five",
+"2:10": "Pink",
+"2:11": "Thumbup",
+"2:12": "Ok",
+"2:13": "Fist",
+"2:14": "Heart",
+"2:16": "Shoot",
+"2:2": "Four",
+"2:21": "Stretch-hand",
+"2:22": "Make-fist",
+"2:23": "Pinch-finger",
+"2:3": "Three",
+"2:4": "Love",
+"2:5": "Rock",
+"2:6": "Yeah",
+"2:7": "Gun",
+"2:8": "Six",
+"2:9": "One",
+"3:0": "Closed",
+"3:1": "Opened"
+}
+},
+"8": {
+"events": {},
+"name": "遥控",
+"props": {
+"1": "遥控数据"
+},
+"vlist": {}
+},
+"9": {
+"events": {},
+"name": "机器相关状态",
+"props": {
+"1": "告警",
+"2": "照明开关",
+"3": "工作状态"
+},
+"vlist": {
+"2:0": "Closed",
+"2:1": "Opend"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:light:0000A001:dreame-r2229:1"
+},
+"urn:miot-spec-v2:device:light:0000A001:leishi-eps125:2": {
+"services": {
+"2": {
+"events": {},
+"name": "灯",
+"props": {
+"1": "开关",
+"3": "色温"
+},
+"vlist": {}
+},
+"3": {
+"events": {},
+"name": "风扇",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:light:0000A001:leishi-eps125:2"
+},
+"urn:miot-spec-v2:device:light:0000A001:mijia-group3:3:0000C802": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "Current Firmware Version"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "灯",
+"props": {
+"0": "模式",
+"1": "开关",
+"2": "亮度",
+"3": "色温",
+"6": "情景模式"
+},
+"vlist": {
+"6:3": "電視模式",
+"6:4": "會客模式",
+"6:5": "夜間模式",
+"6:6": "電腦模式"
+}
+},
+"3": {
+"events": {},
+"name": "场景情景模式",
+"props": {
+"1": "延时关灯"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:light:0000A001:mijia-group3:3:0000C802"
+},
+"urn:miot-spec-v2:device:light:0000A001:xiaomi-cfan:1:0000C802": {
+"services": {
+"2": {
+"events": {},
+"name": "灯",
+"props": {
+"1": "开关",
+"2": "亮度",
+"3": "色温"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:light:0000A001:xiaomi-cfan:1:0000C802"
+},
+"urn:miot-spec-v2:device:light:0000A001:yeelink-ceil40:1:0000C802": {
+"services": {
+"2": {
+"events": {},
+"name": "灯",
+"props": {
+"1": "开关",
+"2": "亮度"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:light:0000A001:yeelink-ceil40:1:0000C802"
+},
+"urn:miot-spec-v2:device:light:0000A001:yeelink-ceiling12:1": {
+"services": {
+"2": {
+"events": {},
+"name": "灯",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:light:0000A001:yeelink-ceiling12:1"
+},
+"urn:miot-spec-v2:device:light:0000A001:yeelink-ceiling13:2": {
+"services": {
+"2": {
+"events": {},
+"name": "灯",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:light:0000A001:yeelink-ceiling13:2"
+},
+"urn:miot-spec-v2:device:light:0000A001:yeelink-ceiling14:2": {
+"services": {
+"2": {
+"events": {},
+"name": "灯",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:light:0000A001:yeelink-ceiling14:2"
+},
+"urn:miot-spec-v2:device:light:0000A001:yeelink-lamp15:3:0000C814": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "Current Firmware Version"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "",
+"props": {
+"1": "开关",
+"2": "亮度",
+"3": "色温",
+"4": "色彩",
+"5": "模式"
+},
+"vlist": {
+"5:2": "白光"
+}
+},
+"3": {
+"events": {},
+"name": "私有灯光",
+"props": {
+"6": "背灯开关"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:light:0000A001:yeelink-lamp15:3:0000C814"
+},
+"urn:miot-spec-v2:device:light:0000A001:yeelink-lamp2:2": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "Device Name",
+"5": "Current Firmware Version"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "灯",
+"props": {
+"1": "开关",
+"2": "亮度",
+"3": "色温",
+"4": "模式"
+},
+"vlist": {
+"4:0": "阅读模式",
+"4:1": "电脑模式",
+"4:2": "夜灯",
+"4:3": "防蓝光",
+"4:4": "工作"
+}
+},
+"3": {
+"events": {},
+"name": "Light Extension Feature",
+"props": {
+"1": "亮度调节",
+"2": "色温调节",
+"3": "Alexa 色温调节"
+},
+"vlist": {
+"3:1": "Increase",
+"3:2": "Decrease"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:light:0000A001:yeelink-lamp2:2"
+},
+"urn:miot-spec-v2:device:light:0000A001:yeelink-lamp39:1:0000C802": {
+"services": {
+"2": {
+"events": {},
+"name": "灯",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+},
+"5": {
+"events": {
+"2": "无人"
+},
+"name": "yeelight",
+"props": {},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:light:0000A001:yeelink-lamp39:1:0000C802"
+},
+"urn:miot-spec-v2:device:light:0000A001:yeelink-light3:1:0000C802": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "Current Firmware Version"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "Light",
+"props": {
+"1": "Switch Status",
+"2": "Brightness",
+"3": "Color Temperature"
+},
+"vlist": {}
+},
+"3": {
+"events": {},
+"name": "yeelight-scene\\n",
+"props": {
+"1": "bright-scene\\t\\n",
+"11": "上电开关灯状态",
+"2": "ct-scene",
+"3": "delay-off",
+"4": "color-scene",
+"5": "smart-switch",
+"6": "toggle",
+"7": "bright-adjust",
+"8": "ct-adjust",
+"9": "delay-scene"
+},
+"vlist": {
+"11:0": "关灯000",
+"11:1": "恢复默认状态100",
+"11:256": "关灯010",
+"11:257": "恢复上次状态110",
+"11:65536": "设置默认状态001",
+"11:65537": "设置默认状态101"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:light:0000A001:yeelink-light3:1:0000C802"
+},
+"urn:miot-spec-v2:device:light:0000A001:yeelink-panel1:2": {
+"services": {
+"2": {
+"events": {},
+"name": "灯",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:light:0000A001:yeelink-panel1:2"
+},
+"urn:miot-spec-v2:device:light:0000A001:yeelink-strip6:3": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "Current Firmware Version"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "灯",
+"props": {
+"1": "开关",
+"2": "亮度",
+"3": "颜色",
+"4": "Color Temperature"
+},
+"vlist": {}
+},
+"3": {
+"events": {},
+"name": "Light Extension Feature",
+"props": {
+"1": "亮度调节"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:light:0000A001:yeelink-strip6:3"
+},
+"urn:miot-spec-v2:device:light:0000A001:zhuow-wy0a02:1:0000C802": {
+"services": {
+"2": {
+"events": {},
+"name": "灯",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:light:0000A001:zhuow-wy0a02:1:0000C802"
+},
+"urn:miot-spec-v2:device:light:0000A001:zhuow-wy0a02:2:0000C802": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "Current Firmware Version"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "Light",
+"props": {
+"1": "Switch Status",
+"12": "Flex Switch",
+"13": "Night Light Switch",
+"2": "Brightness",
+"3": "Color Temperature",
+"7": "Mode",
+"9": "Default Power On State"
+},
+"vlist": {
+"7:0": "空场景（灯不在任何情况模式时，上报该属性值）",
+"7:10": "电脑模式",
+"7:11": "会客模式",
+"7:12": "娱乐模式",
+"7:13": "唤醒模式",
+"7:14": "黄昏",
+"7:15": "助眠模式",
+"7:16": "情景1",
+"7:17": "情景2",
+"7:18": "情景3",
+"7:19": "情景4",
+"7:20": "护眼模式",
+"7:21": "呼吸",
+"7:22": "节拍",
+"7:23": "节律",
+"7:4": "日光",
+"7:5": "月光（夜间）模式",
+"7:7": "温馨",
+"7:8": "电视模式（影院模式）",
+"7:9": "阅读模式",
+"9:0": "断电记忆",
+"9:1": "上电打开",
+"9:2": "上电关闭"
+}
+},
+"6": {
+"events": {},
+"name": "Remote Control Management",
+"props": {
+"1": "Remote Control Addable",
+"3": "Remote Control List",
+"4": "Remote Control List",
+"5": "Remote Control List",
+"6": "Remote Control List",
+"7": "Remote Control Addable"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:light:0000A001:zhuow-wy0a02:2:0000C802"
+},
+"urn:miot-spec-v2:device:magnet-sensor:0000A016:isa-dw2hl:1": {
+"services": {
+"2": {
+"events": {},
+"name": "门窗传感器",
+"props": {
+"2": "接触状态"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:magnet-sensor:0000A016:isa-dw2hl:1"
+},
+"urn:miot-spec-v2:device:magnet-sensor:0000A016:linp-m1:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"2": {
+"events": {
+"1015": "设备被强行拆除",
+"1018": "开\\/关",
+"1019": "关 (冗余定义，表示按键按下)",
+"1026": "一段时间门未关"
+},
+"name": "门窗传感器",
+"props": {
+"1004": "工作状态",
+"1023": "门窗未关闭持续时长"
+},
+"vlist": {
+"1004:1": "开着",
+"1004:2": "关着"
+}
+},
+"3": {
+"events": {},
+"name": "电池",
+"props": {
+"1003": "电池电量"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:magnet-sensor:0000A016:linp-m1:1"
+},
+"urn:miot-spec-v2:device:massager:0000A083:xiaomi-jz01:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"3": {
+"events": {
+"1035": "电池状态改变"
+},
+"name": "电池",
+"props": {
+"1": "电池电量",
+"2": "工作状态"
+},
+"vlist": {
+"2:0": "关机",
+"2:1": "开机",
+"2:2": "充电"
+}
+},
+"4": {
+"events": {},
+"name": "颈枕控制开关",
+"props": {
+"1": "本地按摩模式",
+"10": "固件上报代码",
+"11": "按摩转向",
+"12": "速度挡位",
+"2": "设置默认模式",
+"3": "按摩时长",
+"4": "工作倒计时",
+"5": "热敷开关",
+"6": "热敷温度",
+"7": "按摩手法",
+"8": "开关充电",
+"9": "自定义名称"
+},
+"vlist": {
+"11:0": "Reverse",
+"11:1": "Forward",
+"12:0": "None",
+"12:1": "Low",
+"12:2": "Mid",
+"12:3": "High",
+"1:1": "Hot",
+"1:2": "Gentle",
+"1:3": "Energy",
+"1:4": "Custom",
+"2:1": "Hot",
+"2:2": "Gentle",
+"2:3": "Energy",
+"2:4": "Custom",
+"6:1": "Level40",
+"6:2": "Level45",
+"8:0": "Off",
+"8:1": "On",
+"8:2": "Charge",
+"8:3": "Full"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:massager:0000A083:xiaomi-jz01:1"
+},
+"urn:miot-spec-v2:device:mosquito-dispeller:0000A065:zimi-v2:2:0000C81C": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "Current Firmware Version"
+},
+"vlist": {}
+},
+"10": {
+"events": {
+"1": "供电异常"
+},
+"name": "重启次数异常警报",
+"props": {},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "",
+"props": {
+"1": "Switch Status",
+"2": "Mode"
+},
+"vlist": {
+"2:0": "Auto",
+"2:1": "Battery",
+"2:2": "Cport"
+}
+},
+"3": {
+"events": {
+"1": "电池电量低"
+},
+"name": "battery",
+"props": {
+"1": "battery-level"
+},
+"vlist": {}
+},
+"4": {
+"events": {},
+"name": "防蚊片",
+"props": {
+"1": "防蚊片"
+},
+"vlist": {}
+},
+"5": {
+"events": {},
+"name": "自定义定时",
+"props": {
+"1": "设置定时",
+"2": "时间戳",
+"3": "删除定时"
+},
+"vlist": {}
+},
+"7": {
+"events": {
+"1": "蚊香片耗尽"
+},
+"name": "蚊香片耗尽",
+"props": {},
+"vlist": {}
+},
+"8": {
+"events": {},
+"name": "进插件",
+"props": {
+"1": "进插件"
+},
+"vlist": {}
+},
+"9": {
+"events": {},
+"name": "自定义指示灯",
+"props": {
+"1": "状态",
+"2": "开始时间",
+"3": "结束时间"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:mosquito-dispeller:0000A065:zimi-v2:2:0000C81C"
+},
+"urn:miot-spec-v2:device:motion-sensor:0000A014:linp-hs1bb1:1": {
+"services": {
+"2": {
+"events": {
+"1008": "检测到移动"
+},
+"name": "移动检测传感器",
+"props": {
+"1005": "光照度",
+"1024": "无移动状态持续时间"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:motion-sensor:0000A014:linp-hs1bb1:1"
+},
+"urn:miot-spec-v2:device:motion-sensor:0000A014:lumi-bmgl01:1": {
+"services": {
+"2": {
+"events": {},
+"name": "Motion Sensor",
+"props": {
+"2": "No Motion Duration"
+},
+"vlist": {
+"2:2": "2～5分钟无人移动",
+"2:5": "5分钟以上无人移动"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:motion-sensor:0000A014:lumi-bmgl01:1"
+},
+"urn:miot-spec-v2:device:motion-sensor:0000A014:lumi-v2:2": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "Current Firmware Version"
+},
+"vlist": {}
+},
+"2": {
+"events": {
+"1": "Motion Detected"
+},
+"name": "Motion Sensor",
+"props": {
+"1": "Motion State"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:motion-sensor:0000A014:lumi-v2:2"
+},
+"urn:miot-spec-v2:device:motion-sensor:0000A014:xiaomi-pir1:2": {
+"services": {
+"2": {
+"events": {
+"1008": "检测到移动"
+},
+"name": "移动检测传感器",
+"props": {
+"1024": "无移动状态持续时间"
+},
+"vlist": {}
+},
+"5": {
+"events": {
+"1022": "推测无人"
+},
+"name": "实验室功能",
+"props": {},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:motion-sensor:0000A014:xiaomi-pir1:2"
+},
+"urn:miot-spec-v2:device:motor-controller:0000A01D:wfxx-ycmkq:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "电机控制器",
+"props": {
+"1": "电机控制",
+"2": "故障"
+},
+"vlist": {
+"1:0": "Pause",
+"2:0": "No Faults"
+}
+},
+"3": {
+"events": {},
+"name": "自定义参数",
+"props": {
+"1": "配对标志",
+"2": "按键1状态",
+"3": "按键2状态",
+"4": "按键3状态",
+"5": "按键4状态",
+"6": "恢复出厂设置"
+},
+"vlist": {
+"1:0": "NO-SET",
+"1:1": "SET",
+"2:1": "Unset",
+"2:2": "Set",
+"2:3": "Seting",
+"2:4": "Seting",
+"3:1": "Unset",
+"3:2": "Set",
+"3:3": "Seting",
+"3:4": "Seting",
+"4:1": "Unset",
+"4:2": "Open",
+"4:3": "Seting",
+"4:4": "Seting",
+"5:1": "Unset",
+"5:2": "Set",
+"5:3": "Seting",
+"5:4": "Seting"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:motor-controller:0000A01D:wfxx-ycmkq:1"
+},
+"urn:miot-spec-v2:device:occupancy-sensor:0000A0BF:ainice-bt:2": {
+"services": {
+"5": {
+"events": {},
+"name": "設備①",
+"props": {
+"1": "在線\\/離線",
+"2": "在線持續時長",
+"3": "離線持續時長"
+},
+"vlist": {
+"1:0": "設備1 - 離線",
+"1:1": "設備1 - 在線"
+}
+},
+"8": {
+"events": {},
+"name": "設備④",
+"props": {
+"1": "在線\\/離線"
+},
+"vlist": {
+"1:0": "設備4 - 離線",
+"1:1": "設備4 - 在線"
+}
+},
+"9": {
+"events": {},
+"name": "設備⑤",
+"props": {
+"1": "在線\\/離線"
+},
+"vlist": {
+"1:0": "設備5 - 離線",
+"1:1": "設備5 - 在線"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:occupancy-sensor:0000A0BF:ainice-bt:2"
+},
+"urn:miot-spec-v2:device:occupancy-sensor:0000A0BF:izq-ble:1": {
+"services": {
+"2": {
+"events": {},
+"name": "存在传感器",
+"props": {
+"1005": "光照",
+"1078": "人在",
+"1079": "无人持续时长",
+"1080": "有人持续时长"
+},
+"vlist": {
+"1078:0": "无人",
+"1078:1": "有人"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:occupancy-sensor:0000A0BF:izq-ble:1"
+},
+"urn:miot-spec-v2:device:occupancy-sensor:0000A0BF:linp-es2:1": {
+"services": {
+"2": {
+"events": {},
+"name": "标准",
+"props": {
+"1005": "光照度",
+"1078": "有人无人(极客版用无人状态取反判断有人，不用勾选全部有人)",
+"1079": "无人持续时长",
+"1080": "有人持续时长"
+},
+"vlist": {
+"1078:0": "无人",
+"1078:1": "有人",
+"1078:10": "有人",
+"1078:100": "有人",
+"1078:101": "有人",
+"1078:102": "有人",
+"1078:103": "有人",
+"1078:104": "有人",
+"1078:105": "有人",
+"1078:106": "有人",
+"1078:107": "有人",
+"1078:108": "有人",
+"1078:109": "有人",
+"1078:11": "有人",
+"1078:110": "有人",
+"1078:111": "有人",
+"1078:112": "有人",
+"1078:113": "有人",
+"1078:114": "有人",
+"1078:115": "有人",
+"1078:116": "有人",
+"1078:117": "有人",
+"1078:118": "有人",
+"1078:119": "有人",
+"1078:12": "有人",
+"1078:120": "有人",
+"1078:121": "有人",
+"1078:122": "有人",
+"1078:123": "有人",
+"1078:124": "有人",
+"1078:125": "有人",
+"1078:126": "有人",
+"1078:127": "有人",
+"1078:128": "有人",
+"1078:129": "有人",
+"1078:13": "有人",
+"1078:130": "有人",
+"1078:131": "有人",
+"1078:132": "有人",
+"1078:133": "有人",
+"1078:134": "有人",
+"1078:135": "有人",
+"1078:136": "有人",
+"1078:137": "有人",
+"1078:138": "有人",
+"1078:139": "有人",
+"1078:14": "有人",
+"1078:140": "有人",
+"1078:141": "有人",
+"1078:142": "有人",
+"1078:143": "有人",
+"1078:144": "有人",
+"1078:145": "有人",
+"1078:146": "有人",
+"1078:147": "有人",
+"1078:148": "有人",
+"1078:149": "有人",
+"1078:15": "有人",
+"1078:150": "有人",
+"1078:151": "有人",
+"1078:152": "有人",
+"1078:153": "有人",
+"1078:154": "有人",
+"1078:155": "有人",
+"1078:156": "有人",
+"1078:157": "有人",
+"1078:158": "有人",
+"1078:159": "有人",
+"1078:16": "有人",
+"1078:160": "有人",
+"1078:161": "有人",
+"1078:162": "有人",
+"1078:163": "有人",
+"1078:164": "有人",
+"1078:165": "有人",
+"1078:166": "有人",
+"1078:167": "有人",
+"1078:168": "有人",
+"1078:169": "有人",
+"1078:17": "有人",
+"1078:170": "有人",
+"1078:171": "有人",
+"1078:172": "有人",
+"1078:173": "有人",
+"1078:174": "有人",
+"1078:175": "有人",
+"1078:176": "有人",
+"1078:177": "有人",
+"1078:178": "有人",
+"1078:179": "有人",
+"1078:18": "有人",
+"1078:180": "有人",
+"1078:181": "有人",
+"1078:182": "有人",
+"1078:183": "有人",
+"1078:184": "有人",
+"1078:185": "有人",
+"1078:186": "有人",
+"1078:187": "有人",
+"1078:188": "有人",
+"1078:189": "有人",
+"1078:19": "有人",
+"1078:190": "有人",
+"1078:191": "有人",
+"1078:192": "有人",
+"1078:193": "有人",
+"1078:194": "有人",
+"1078:195": "有人",
+"1078:196": "有人",
+"1078:197": "有人",
+"1078:198": "有人",
+"1078:199": "有人",
+"1078:2": "有人",
+"1078:20": "有人",
+"1078:200": "有人",
+"1078:201": "有人",
+"1078:202": "有人",
+"1078:203": "有人",
+"1078:204": "有人",
+"1078:205": "有人",
+"1078:206": "有人",
+"1078:207": "有人",
+"1078:208": "有人",
+"1078:209": "有人",
+"1078:21": "有人",
+"1078:210": "有人",
+"1078:211": "有人",
+"1078:212": "有人",
+"1078:213": "有人",
+"1078:214": "有人",
+"1078:215": "有人",
+"1078:216": "有人",
+"1078:217": "有人",
+"1078:218": "有人",
+"1078:219": "有人",
+"1078:22": "有人",
+"1078:220": "有人",
+"1078:221": "有人",
+"1078:222": "有人",
+"1078:223": "有人",
+"1078:224": "有人",
+"1078:225": "有人",
+"1078:226": "有人",
+"1078:227": "有人",
+"1078:228": "有人",
+"1078:229": "有人",
+"1078:23": "有人",
+"1078:230": "有人",
+"1078:231": "有人",
+"1078:232": "有人",
+"1078:233": "有人",
+"1078:234": "有人",
+"1078:235": "有人",
+"1078:236": "有人",
+"1078:237": "有人",
+"1078:238": "有人",
+"1078:239": "有人",
+"1078:24": "有人",
+"1078:240": "有人",
+"1078:241": "有人",
+"1078:242": "有人",
+"1078:243": "有人",
+"1078:244": "有人",
+"1078:245": "有人",
+"1078:246": "有人",
+"1078:247": "有人",
+"1078:248": "有人",
+"1078:249": "有人",
+"1078:25": "有人",
+"1078:250": "有人",
+"1078:251": "有人",
+"1078:252": "有人",
+"1078:253": "有人",
+"1078:254": "有人",
+"1078:255": "有人",
+"1078:26": "有人",
+"1078:27": "有人",
+"1078:28": "有人",
+"1078:29": "有人",
+"1078:3": "有人",
+"1078:30": "有人",
+"1078:31": "有人",
+"1078:32": "有人",
+"1078:33": "有人",
+"1078:34": "有人",
+"1078:35": "有人",
+"1078:36": "有人",
+"1078:37": "有人",
+"1078:38": "有人",
+"1078:39": "有人",
+"1078:4": "有人",
+"1078:40": "有人",
+"1078:41": "有人",
+"1078:42": "有人",
+"1078:43": "有人",
+"1078:44": "有人",
+"1078:45": "有人",
+"1078:46": "有人",
+"1078:47": "有人",
+"1078:48": "有人",
+"1078:49": "有人",
+"1078:5": "有人",
+"1078:50": "有人",
+"1078:51": "有人",
+"1078:52": "有人",
+"1078:53": "有人",
+"1078:54": "有人",
+"1078:55": "有人",
+"1078:56": "有人",
+"1078:57": "有人",
+"1078:58": "有人",
+"1078:59": "有人",
+"1078:6": "有人",
+"1078:60": "有人",
+"1078:61": "有人",
+"1078:62": "有人",
+"1078:63": "有人",
+"1078:64": "有人",
+"1078:65": "有人",
+"1078:66": "有人",
+"1078:67": "有人",
+"1078:68": "有人",
+"1078:69": "有人",
+"1078:7": "有人",
+"1078:70": "有人",
+"1078:71": "有人",
+"1078:72": "有人",
+"1078:73": "有人",
+"1078:74": "有人",
+"1078:75": "有人",
+"1078:76": "有人",
+"1078:77": "有人",
+"1078:78": "有人",
+"1078:79": "有人",
+"1078:8": "有人",
+"1078:80": "有人",
+"1078:81": "有人",
+"1078:82": "有人",
+"1078:83": "有人",
+"1078:84": "有人",
+"1078:85": "有人",
+"1078:86": "有人",
+"1078:87": "有人",
+"1078:88": "有人",
+"1078:89": "有人",
+"1078:9": "有人",
+"1078:90": "有人",
+"1078:91": "有人",
+"1078:92": "有人",
+"1078:93": "有人",
+"1078:94": "有人",
+"1078:95": "有人",
+"1078:96": "有人",
+"1078:97": "有人",
+"1078:98": "有人",
+"1078:99": "有人"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:occupancy-sensor:0000A0BF:linp-es2:1"
+},
+"urn:miot-spec-v2:device:occupancy-sensor:0000A0BF:linp-es5b:1": {
+"services": {
+"2": {
+"events": {},
+"name": "标准",
+"props": {
+"1078": "有人无人",
+"1082": "无人持续时长"
+},
+"vlist": {
+"1078:0": "无人",
+"1078:1": "有人",
+"1082:1": "1 分钟持续无人",
+"1082:10": "10 分钟持续无人",
+"1082:120": "120 分钟持续无人",
+"1082:15": "15 分钟持续无人",
+"1082:2": "2分钟持续无人",
+"1082:20": "20 分钟持续无人",
+"1082:3": "3 分钟持续无人",
+"1082:30": "30 分钟持续无人",
+"1082:45": "45 分钟持续无人",
+"1082:5": "5 分钟持续无人",
+"1082:60": "60 分钟持续无人",
+"1082:90": "90 分钟持续无人"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:occupancy-sensor:0000A0BF:linp-es5b:1"
+},
+"urn:miot-spec-v2:device:occupancy-sensor:0000A0BF:linp-hb01:2:0000C824": {
+"services": {
+"2": {
+"events": {},
+"name": "雷达",
+"props": {
+"1": "有人无人状态",
+"3": "有人持续时长",
+"4": "无人持续时长"
+},
+"vlist": {
+"1:0": "无人",
+"1:1": "有人",
+"1:2": "none",
+"1:3": "none"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:occupancy-sensor:0000A0BF:linp-hb01:2:0000C824"
+},
+"urn:miot-spec-v2:device:occupancy-sensor:0000A0BF:linp-hb01:3:0000C824": {
+"services": {
+"2": {
+"events": {},
+"name": "雷达",
+"props": {
+"1": "有人无人状态",
+"4": "无人持续时长"
+},
+"vlist": {
+"1:0": "无人",
+"1:1": "有人",
+"1:2": "none",
+"1:3": "none"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:occupancy-sensor:0000A0BF:linp-hb01:3:0000C824"
+},
+"urn:miot-spec-v2:device:outlet:0000A002:cddz-pc01m:1:0000C816": {
+"services": {
+"2": {
+"events": {},
+"name": "开关",
+"props": {
+"1": "开关机"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:outlet:0000A002:cddz-pc01m:1:0000C816"
+},
+"urn:miot-spec-v2:device:outlet:0000A002:cuco-cp1d:1": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "CurrentFirmware Version"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "开关",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+},
+"3": {
+"events": {},
+"name": "指示灯",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:outlet:0000A002:cuco-cp1d:1"
+},
+"urn:miot-spec-v2:device:outlet:0000A002:cuco-cp2ad:1": {
+"services": {
+"3": {
+"events": {},
+"name": "S1",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:outlet:0000A002:cuco-cp2ad:1"
+},
+"urn:miot-spec-v2:device:outlet:0000A002:cuco-cp5d:1": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "Current Firmware Version"
+},
+"vlist": {}
+},
+"10": {
+"events": {},
+"name": "指示灯",
+"props": {
+"1": "开关",
+"2": "勿扰模式开关",
+"3": "开始时间",
+"4": "结束时间"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "总控",
+"props": {
+"1": "总控"
+},
+"vlist": {}
+},
+"3": {
+"events": {},
+"name": "S4",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+},
+"4": {
+"events": {},
+"name": "S3",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+},
+"5": {
+"events": {},
+"name": "S2",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+},
+"6": {
+"events": {},
+"name": "S1",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+},
+"7": {
+"events": {},
+"name": "USB开关",
+"props": {
+"1": "USB开关"
+},
+"vlist": {}
+},
+"8": {
+"events": {},
+"name": "童锁",
+"props": {
+"1": "物理控制锁"
+},
+"vlist": {}
+},
+"9": {
+"events": {},
+"name": "自定义功能",
+"props": {
+"1": "断电记忆",
+"2": "断电管理;0:上电全部打开；1:上电全部关闭；2：上电时恢复断电前状态"
+},
+"vlist": {
+"2:0": "Line-On",
+"2:1": "Line-Off",
+"2:2": "Line-Memory"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:outlet:0000A002:cuco-cp5d:1"
+},
+"urn:miot-spec-v2:device:outlet:0000A002:cuco-p8amd:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "总开关",
+"props": {
+"1": "开关",
+"2": "默认上电状态",
+"3": "故障"
+},
+"vlist": {
+"2:0": "断电记忆",
+"2:1": "上电打开",
+"2:2": "上电关闭",
+"3:0": "No Faults",
+"3:1": "过温",
+"3:2": "过载"
+}
+},
+"3": {
+"events": {},
+"name": "s1分控",
+"props": {
+"1": "s1开关",
+"2": "状态，true：启用中；false：未启用",
+"3": "数据"
+},
+"vlist": {}
+},
+"4": {
+"events": {},
+"name": "s2分控",
+"props": {
+"1": "s2开关",
+"2": "状态，true：启用中；false：未启用",
+"3": "数据"
+},
+"vlist": {}
+},
+"5": {
+"events": {},
+"name": "usb分控",
+"props": {
+"1": "usb开关",
+"2": "状态，true：启用中；false：未启用",
+"3": "json数据"
+},
+"vlist": {}
+},
+"6": {
+"events": {},
+"name": "功耗参数",
+"props": {
+"1": "耗电量",
+"2": "电功率"
+},
+"vlist": {}
+},
+"7": {
+"events": {},
+"name": "灯",
+"props": {
+"1": "指示灯",
+"2": "勿扰模式",
+"3": "开始时间",
+"4": "结束时间"
+},
+"vlist": {}
+},
+"8": {
+"events": {},
+"name": "物理控制锁",
+"props": {
+"1": "物理控制锁"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:outlet:0000A002:cuco-p8amd:1"
+},
+"urn:miot-spec-v2:device:outlet:0000A002:cuco-v3:2": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"10": {
+"events": {
+"1": "过度用电（日）推送事件",
+"2": "过度用电（月）推送事件"
+},
+"name": "过度用电提醒",
+"props": {
+"1": "开关",
+"2": "过度用电提醒-日 默认3",
+"3": "过度用电提醒-月 默认80"
+},
+"vlist": {}
+},
+"11": {
+"events": {},
+"name": "功耗参数",
+"props": {
+"1": "耗电量（单位:0,01Kwh）",
+"2": "电功率（单位：1W）"
+},
+"vlist": {}
+},
+"12": {
+"events": {},
+"name": "开关次数",
+"props": {
+"1": "开关次数",
+"2": "设备温度"
+},
+"vlist": {}
+},
+"13": {
+"events": {},
+"name": "指示灯",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+},
+"14": {
+"events": {},
+"name": "充电保护参数扩展",
+"props": {
+"1": "功率阈值",
+"2": "保护时长"
+},
+"vlist": {}
+},
+"15": {
+"events": {},
+"name": "功率限制参数扩展",
+"props": {
+"1": "保护阈值"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "开关",
+"props": {
+"1": "开关",
+"2": "默认上电状态，0:恢复断电前状态；1:上电打开；2:上电关闭",
+"3": "故障"
+},
+"vlist": {
+"3:0": "无故障",
+"3:1": "过温",
+"3:2": "过载"
+}
+},
+"3": {
+"events": {},
+"name": "指示灯勿扰模式",
+"props": {
+"2": "勿扰模式",
+"3": "开启时间",
+"4": "结束时间"
+},
+"vlist": {}
+},
+"4": {
+"events": {},
+"name": "充电保护",
+"props": {
+"1": "开关",
+"2": "功率阈值",
+"3": "保护时长"
+},
+"vlist": {}
+},
+"5": {
+"events": {},
+"name": "循环任务",
+"props": {
+"1": "状态，true：启用中；false：未启用",
+"2": "开启时长;关闭时长;日期;开始时间;结束时间 "
+},
+"vlist": {}
+},
+"7": {
+"events": {},
+"name": "物理控制锁",
+"props": {
+"1": "物理控制锁"
+},
+"vlist": {}
+},
+"8": {
+"events": {
+"1": "快捷倒计时开启通知"
+},
+"name": "快捷倒计时关闭",
+"props": {
+"1": "倒计时关闭 开关",
+"2": "时长",
+"3": "设备开启后,剩余的时间,0为未开启状态,非0为开启状态"
+},
+"vlist": {}
+},
+"9": {
+"events": {},
+"name": "最大功率限制",
+"props": {
+"1": "开关",
+"2": "保护阈值"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:outlet:0000A002:cuco-v3:2"
+},
+"urn:miot-spec-v2:device:outlet:0000A002:lumi-ctrl-86plug-aq1:1": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "Device Name",
+"5": "Current Firmware Version"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "Switch",
+"props": {
+"1": "Switch Status"
+},
+"vlist": {}
+},
+"3": {
+"events": {},
+"name": "Indicator Light",
+"props": {
+"1": "Switch Status"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:outlet:0000A002:lumi-ctrl-86plug-aq1:1"
+},
+"urn:miot-spec-v2:device:oven:0000A04E:chunmi-steam30lv1:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "企业标志",
+"2": "产品模型",
+"3": "设备id",
+"4": "固件版本"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "蒸烤箱",
+"props": {
+"1": "工作状态",
+"2": "剩余时间"
+},
+"vlist": {
+"1:1": "待机",
+"1:10": "降温完成",
+"1:11": "设备异常",
+"1:2": "工作中",
+"1:3": "暂停中",
+"1:4": "预约中",
+"1:5": "休眠中",
+"1:6": "预热中",
+"1:7": "预热完成",
+"1:8": "烹饪中开启炉门",
+"1:9": "需要开门降温"
+}
+},
+"3": {
+"events": {},
+"name": "滤芯",
+"props": {
+"1": "滤芯剩余寿命"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:oven:0000A04E:chunmi-steam30lv1:1"
+},
+"urn:miot-spec-v2:device:remote-control:0000A021:giot-v58kwm:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"2": {
+"events": {
+"1012": "单击",
+"1013": "双击",
+"1014": "长按"
+},
+"name": "BLE专用开关传感器",
+"props": {
+"1": "按键类型"
+},
+"vlist": {
+"1:1": "1键",
+"1:2": "2键",
+"1:3": "3键",
+"1:4": "4键",
+"1:5": "5键",
+"1:6": "6键",
+"1:7": "7键",
+"1:8": "8键"
+}
+},
+"3": {
+"events": {},
+"name": "灯光设置",
+"props": {
+"1": "指示灯亮度",
+"2": "背光开关",
+"3": "背光亮度",
+"4": "背光检测"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:remote-control:0000A021:giot-v58kwm:1"
+},
+"urn:miot-spec-v2:device:remote-control:0000A021:lumi-b686opcn01:1": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "Current Firmware Version"
+},
+"vlist": {}
+},
+"2": {
+"events": {
+"1": "单击",
+"2": "双击",
+"3": "长按",
+"4": "低电量"
+},
+"name": "第一键",
+"props": {},
+"vlist": {}
+},
+"3": {
+"events": {
+"1": "单击",
+"2": "双击",
+"3": "长按"
+},
+"name": "第二键",
+"props": {},
+"vlist": {}
+},
+"4": {
+"events": {
+"1": "单击",
+"2": "双击",
+"3": "长按"
+},
+"name": "第三键",
+"props": {},
+"vlist": {}
+},
+"5": {
+"events": {
+"1": "单击",
+"2": "双击",
+"3": "长按"
+},
+"name": "第四键",
+"props": {},
+"vlist": {}
+},
+"6": {
+"events": {
+"1": "单击",
+"2": "双击",
+"3": "长按"
+},
+"name": "第五键",
+"props": {},
+"vlist": {}
+},
+"7": {
+"events": {
+"1": "单击",
+"2": "双击",
+"3": "长按"
+},
+"name": "第六键",
+"props": {},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:remote-control:0000A021:lumi-b686opcn01:1"
+},
+"urn:miot-spec-v2:device:remote-control:0000A021:lumi-mcn001:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"2": {
+"events": {
+"1001": "电量低"
+},
+"name": "电池",
+"props": {
+"1003": "电池电量"
+},
+"vlist": {}
+},
+"3": {
+"events": {
+"1012": "单击",
+"1013": "双击",
+"1014": "长按",
+"1028": "设备被重置"
+},
+"name": "BLE专用开关传感器",
+"props": {
+"1020": "模式"
+},
+"vlist": {
+"1020:0": "多功能模式",
+"1020:1": "极速单击模式"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:remote-control:0000A021:lumi-mcn001:1"
+},
+"urn:miot-spec-v2:device:remote-control:0000A021:xiaomi-mcn002:1:0000D057": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "设备制造商",
+"2": "产品模型",
+"3": "设备ID",
+"4": "固件版本号",
+"5": "SN码"
+},
+"vlist": {}
+},
+"2": {
+"events": {
+"1012": "单击",
+"1013": "双击",
+"1014": "长按",
+"1028": "设备被重置"
+},
+"name": "BLE专用开关传感器",
+"props": {
+"1020": "模式",
+"2": "按键类型"
+},
+"vlist": {
+"1020:0": "多功能模式",
+"1020:1": "极速单击模式",
+"2:0": "左键",
+"2:1": "右键",
+"2:2": "左右键同时"
+}
+},
+"3": {
+"events": {
+"1001": "电量低"
+},
+"name": "电池",
+"props": {
+"1003": "电池电量"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:remote-control:0000A021:xiaomi-mcn002:1:0000D057"
+},
+"urn:miot-spec-v2:device:scale:0000A07D:yunmai-ms3001:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"2": {
+"events": {
+"1": "测量完成"
+},
+"name": "体重\\/体脂秤",
+"props": {
+"1": "体重",
+"2": "当前时间"
+},
+"vlist": {}
+},
+"6": {
+"events": {},
+"name": "人体成分",
+"props": {
+"1": "人体成分"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:scale:0000A07D:yunmai-ms3001:1"
+},
+"urn:miot-spec-v2:device:speaker:0000A015:xiaomi-l05c:1": {
+"services": {
+"5": {
+"events": {},
+"name": "智能音箱",
+"props": {
+"3": "睡眠模式"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:speaker:0000A015:xiaomi-l05c:1"
+},
+"urn:miot-spec-v2:device:speaker:0000A015:xiaomi-lx06:2": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "企业标志",
+"2": "产品模型",
+"3": "设备id",
+"4": "固件版本"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "扬声器",
+"props": {
+"1": "音量",
+"2": "静音"
+},
+"vlist": {}
+},
+"3": {
+"events": {},
+"name": "播放控制",
+"props": {
+"1": "播放状态"
+},
+"vlist": {
+"1:0": "停止",
+"1:1": "播放中",
+"1:2": "暂停"
+}
+},
+"4": {
+"events": {},
+"name": "麦克风",
+"props": {
+"1": "静音"
+},
+"vlist": {}
+},
+"5": {
+"events": {},
+"name": "智能音箱",
+"props": {
+"1": "文本内容",
+"2": "指令静默执行",
+"3": "睡眠模式",
+"4": "音频ID "
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:speaker:0000A015:xiaomi-lx06:2"
+},
+"urn:miot-spec-v2:device:speaker:0000A015:xiaomi-s12:2": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "企业标志",
+"2": "产品模型",
+"3": "设备id",
+"4": "固件版本"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "扬声器",
+"props": {
+"1": "音量",
+"2": "静音"
+},
+"vlist": {}
+},
+"3": {
+"events": {},
+"name": "麦克风",
+"props": {
+"1": "静音"
+},
+"vlist": {}
+},
+"4": {
+"events": {},
+"name": "播放控制",
+"props": {
+"1": "播放状态"
+},
+"vlist": {
+"1:0": "空闲",
+"1:1": "播放中",
+"1:2": "Pause"
+}
+},
+"5": {
+"events": {},
+"name": "智能音箱",
+"props": {
+"1": "文本内容",
+"2": "指令静默执行",
+"3": "睡眠模式",
+"4": "Audio Id"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:speaker:0000A015:xiaomi-s12:2"
+},
+"urn:miot-spec-v2:device:speaker:0000A015:xiaomi-x08c:2": {
+"services": {
+"3": {
+"events": {},
+"name": "智能音箱",
+"props": {
+"1": "文本内容"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:speaker:0000A015:xiaomi-x08c:2"
+},
+"urn:miot-spec-v2:device:sphygmomanometer:0000A07B:ihealth-bpx1:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"3": {
+"events": {
+"1001": "电量低"
+},
+"name": "电池",
+"props": {
+"1003": "电池电量"
+},
+"vlist": {}
+},
+"4": {
+"events": {
+"2": "测量过程中出现错误，只在直连模式下上报此错误",
+"4": "APP连接后上报离线数据，如无离线数据，不上报本事件",
+"6": "全部删除ACK"
+},
+"name": "血压通信服务",
+"props": {
+"1": "从2000年开始到当前的秒数",
+"2": "离线数据长度",
+"3": "错误码",
+"6": "离线记忆操作标志",
+"7": "血压计播报音量，最高位是静音标志位",
+"8": "血压计是否处于静音状态，true为非静音状态",
+"9": "血压单位"
+},
+"vlist": {
+"3:0": "Idle",
+"3:1": "Measuring",
+"3:2": "VoiceOn",
+"3:224": "ER0",
+"3:225": "ER1",
+"3:226": "ER2",
+"3:227": "ER3",
+"3:228": "ER4",
+"3:229": "ER5",
+"3:230": "ER6",
+"3:231": "ER7",
+"3:232": "ER8",
+"3:234": "ERA",
+"3:238": "ERE",
+"6:1": "NewItem",
+"6:2": "ReUpload",
+"6:3": "ReturnFromMem",
+"6:4": "Connected",
+"6:5": "DeleteAll",
+"9:1": "MmHg",
+"9:2": "KPa"
+}
+},
+"5": {
+"events": {
+"1027": "测量完成"
+},
+"name": "血压计",
+"props": {
+"1": "当前时间",
+"2": "收缩压",
+"3": "舒张压",
+"4": "当前心率",
+"5": "BLE血压计标志位（第4-7位：预留，组号 第3位：袖带捆绑 第2位：房颤，预留 第1位：误动作 第0位：心率不齐）"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:sphygmomanometer:0000A07B:ihealth-bpx1:1"
+},
+"urn:miot-spec-v2:device:submersion-sensor:0000A024:linp-rs1bb:1": {
+"services": {
+"2": {
+"events": {},
+"name": "雨水传感器",
+"props": {
+"1006": "雨感状态"
+},
+"vlist": {}
+},
+"3": {
+"events": {},
+"name": "电池",
+"props": {
+"1003": "电池电量"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:submersion-sensor:0000A024:linp-rs1bb:1"
+},
+"urn:miot-spec-v2:device:switch:0000A003:lemesh-sw8a01:1:0000C810": {
+"services": {
+"12": {
+"events": {},
+"name": "按键4",
+"props": {
+"1": "按键4"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "按键1",
+"props": {
+"1": "按键1"
+},
+"vlist": {}
+},
+"3": {
+"events": {},
+"name": "按键2",
+"props": {
+"1": "按键2"
+},
+"vlist": {}
+},
+"4": {
+"events": {},
+"name": "按键3",
+"props": {
+"1": "按键3"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:switch:0000A003:lemesh-sw8a01:1:0000C810"
+},
+"urn:miot-spec-v2:device:switch:0000A003:lumi-acn032:1": {
+"services": {
+"6": {
+"events": {
+"1": "无线开关单击事件"
+},
+"name": "无线开关",
+"props": {},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:switch:0000A003:lumi-acn032:1"
+},
+"urn:miot-spec-v2:device:switch:0000A003:xiaomi-2wpro1:1:0000C808": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "企业标志",
+"2": "产品模型",
+"3": "设备ID",
+"4": "固件版本号"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "开关",
+"props": {
+"1": "开关",
+"2": "模式",
+"3": "异常状态",
+"4": "防闪烁模式",
+"5": "接线方式"
+},
+"vlist": {
+"2:0": "有线和无线开关",
+"2:1": "无线开关",
+"3:0": "正常",
+"3:1": "开关温度过高，已关闭。",
+"3:2": "开关工作功率过载，已关闭。",
+"3:3": "开关工作功率过载且温度过高，已关闭。",
+"5:0": "单火",
+"5:1": "零火"
+}
+},
+"3": {
+"events": {
+"1": "单击",
+"2": "双击",
+"3": "长按"
+},
+"name": "开关",
+"props": {
+"1": "模式"
+},
+"vlist": {
+"1:0": "极速单击模式",
+"1:1": "多功能模式"
+}
+},
+"4": {
+"events": {},
+"name": "功耗参数",
+"props": {
+"1": "功耗参数",
+"2": "电功率",
+"3": "耗电量使用累加形式"
+},
+"vlist": {}
+},
+"5": {
+"events": {},
+"name": "指示灯",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:switch:0000A003:xiaomi-2wpro1:1:0000C808"
+},
+"urn:miot-spec-v2:device:switch:0000A003:xiaomi-w1:2:0000C808": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "企业标志",
+"2": "产品模型",
+"3": "设备ID",
+"4": "固件版本号"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "开关",
+"props": {
+"1": "开关",
+"2": "模式",
+"3": "功能异常",
+"4": "防闪烁模式",
+"6": "接线方式",
+"7": "温度"
+},
+"vlist": {
+"2:0": "有线和无线开关",
+"2:1": "无线开关",
+"3:0": "无故障",
+"3:1": "开关温度过高，已关闭。",
+"3:2": "过载",
+"3:3": "负载电流低，仅无线功能可用，部分功能异常，需提升负载功率。",
+"6:0": "No Neutral",
+"6:1": "Neutral Wire"
+}
+},
+"3": {
+"events": {
+"1": "单击",
+"2": "双击",
+"3": "长按",
+"4": "设备被重置"
+},
+"name": "按键",
+"props": {
+"1": "模式"
+},
+"vlist": {
+"1:0": "极速单击模式",
+"1:1": "多功能模式"
+}
+},
+"5": {
+"events": {},
+"name": "全部开关指示灯状态",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+},
+"6": {
+"events": {},
+"name": "特色功能",
+"props": {
+"3": "内部电压"
+},
+"vlist": {}
+},
+"7": {
+"events": {},
+"name": "指示灯状态",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:switch:0000A003:xiaomi-w1:2:0000C808"
+},
+"urn:miot-spec-v2:device:switch:0000A003:xiaomi-w2:2:0000C809": {
+"services": {
+"3": {
+"events": {},
+"name": "开关右键",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:switch:0000A003:xiaomi-w2:2:0000C809"
+},
+"urn:miot-spec-v2:device:switch:0000A003:xiaomi-w3:2:0000C810": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "企业标志",
+"2": "产品模型",
+"3": "设备ID",
+"4": "固件版本号"
+},
+"vlist": {}
+},
+"10": {
+"events": {},
+"name": "特色功能",
+"props": {
+"5": "内部电压"
+},
+"vlist": {}
+},
+"11": {
+"events": {},
+"name": "左键指示灯状态",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+},
+"12": {
+"events": {},
+"name": "中键指示灯状态",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+},
+"13": {
+"events": {},
+"name": "右键指示灯状态",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "开关左键",
+"props": {
+"1": "开关",
+"2": "模式",
+"3": "功能异常",
+"4": "防闪烁模式",
+"6": "接线方式",
+"7": "温度"
+},
+"vlist": {
+"2:0": "有线和无线开关",
+"2:1": "无线开关",
+"3:0": "无故障",
+"3:1": "开关温度过高，已关闭。",
+"3:2": "过载",
+"3:3": "负载电流低，仅无线功能可用，部分功能异常，需提升负载功率。",
+"6:0": "No Neutral",
+"6:1": "Neutral Wire"
+}
+},
+"3": {
+"events": {},
+"name": "开关中键",
+"props": {
+"1": "开关",
+"2": "模式"
+},
+"vlist": {
+"2:0": "有线和无线开关",
+"2:1": "无线开关"
+}
+},
+"4": {
+"events": {},
+"name": "开关右键",
+"props": {
+"1": "开关",
+"2": "模式"
+},
+"vlist": {
+"2:0": "有线和无线开关",
+"2:1": "无线开关"
+}
+},
+"5": {
+"events": {
+"1": "单击",
+"2": "双击",
+"3": "长按",
+"4": "设备被重置"
+},
+"name": "左键",
+"props": {
+"1": "模式"
+},
+"vlist": {
+"1:0": "极速单击模式",
+"1:1": "多功能模式"
+}
+},
+"6": {
+"events": {
+"1": "单击",
+"2": "双击",
+"3": "长按"
+},
+"name": "中键",
+"props": {
+"1": "模式"
+},
+"vlist": {
+"1:0": "极速单击模式",
+"1:1": "多功能模式"
+}
+},
+"7": {
+"events": {
+"1": "单击",
+"2": "双击",
+"3": "长按"
+},
+"name": "右键",
+"props": {
+"1": "模式"
+},
+"vlist": {
+"1:0": "极速单击模式",
+"1:1": "多功能模式"
+}
+},
+"9": {
+"events": {},
+"name": "全部开关指示灯状态",
+"props": {
+"1": "开关"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:switch:0000A003:xiaomi-w3:2:0000C810"
+},
+"urn:miot-spec-v2:device:temperature-humidity-sensor:0000A00A:linp-ks1bp:1": {
+"services": {
+"5": {
+"events": {
+"1012": "单击"
+},
+"name": "BLE专用开关传感器",
+"props": {},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:temperature-humidity-sensor:0000A00A:linp-ks1bp:1"
+},
+"urn:miot-spec-v2:device:temperature-humidity-sensor:0000A00A:linp-ks2bb:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "温湿度传感器",
+"props": {
+"1001": "温度",
+"1002": "相对湿度"
+},
+"vlist": {}
+},
+"4": {
+"events": {},
+"name": "电池",
+"props": {
+"1003": "电池电量"
+},
+"vlist": {}
+},
+"5": {
+"events": {
+"1012": "单击",
+"1013": "双击",
+"1014": "长按",
+"1028": "设备被重置"
+},
+"name": "BLE专用开关传感器",
+"props": {},
+"vlist": {}
+},
+"6": {
+"events": {},
+"name": "自定义服务",
+"props": {
+"1": "按键模式",
+"2": "温度单位"
+},
+"vlist": {
+"1:0": "Multiple Click",
+"1:1": "Quick Single Click",
+"2:0": "Temp-C",
+"2:1": "Temp-F"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:temperature-humidity-sensor:0000A00A:linp-ks2bb:1"
+},
+"urn:miot-spec-v2:device:temperature-humidity-sensor:0000A00A:miaomiaoce-t2:1": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "Current Firmware Version"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "温湿度传感器",
+"props": {
+"1": "温度",
+"2": "湿度"
+},
+"vlist": {}
+},
+"3": {
+"events": {},
+"name": "电池",
+"props": {
+"1": "电池电量"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:temperature-humidity-sensor:0000A00A:miaomiaoce-t2:1"
+},
+"urn:miot-spec-v2:device:temperature-humidity-sensor:0000A00A:miaomiaoce-t8:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"2": {
+"events": {
+"1001": "电量低"
+},
+"name": "电池",
+"props": {
+"1003": "电池电量"
+},
+"vlist": {}
+},
+"3": {
+"events": {},
+"name": "温湿度传感器",
+"props": {
+"1001": "溫度",
+"1002": "濕度"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:temperature-humidity-sensor:0000A00A:miaomiaoce-t8:1"
+},
+"urn:miot-spec-v2:device:temperature-humidity-sensor:0000A00A:miaomiaoce-t9:1": {
+"services": {
+"3": {
+"events": {},
+"name": "温湿度传感器",
+"props": {
+"1001": "溫度"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:temperature-humidity-sensor:0000A00A:miaomiaoce-t9:1"
+},
+"urn:miot-spec-v2:device:temperature-humidity-sensor:0000A00A:vchon-mbs17:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "温湿度传感器",
+"props": {
+"1001": "温度",
+"1002": "相对湿度"
+},
+"vlist": {}
+},
+"3": {
+"events": {},
+"name": "电池",
+"props": {
+"1003": "电池电量"
+},
+"vlist": {}
+},
+"4": {
+"events": {},
+"name": "时间管理",
+"props": {
+"1": "当前时间（unix timestamp）",
+"2": "小时制(12\\/24)"
+},
+"vlist": {
+"2:0": "12",
+"2:1": "24"
+}
+},
+"5": {
+"events": {},
+"name": "设备显示单位",
+"props": {
+"1026": "温度显示单位"
+},
+"vlist": {
+"1026:1": "Celsius",
+"1026:2": "Fahrenheit"
+}
+},
+"6": {
+"events": {},
+"name": "闹钟组",
+"props": {
+"1": "闹钟设置"
+},
+"vlist": {}
+},
+"7": {
+"events": {},
+"name": "倒计时",
+"props": {
+"1": "倒计时"
+},
+"vlist": {}
+},
+"8": {
+"events": {},
+"name": "历史记录",
+"props": {
+"1": "历史记录",
+"3": "查询时间"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:temperature-humidity-sensor:0000A00A:vchon-mbs17:1"
+},
+"urn:miot-spec-v2:device:temperature-humidity-sensor:0000A00A:xiaomi-mini:1:0000D063": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "设备制造商",
+"2": "产品模型",
+"3": "设备ID",
+"4": "固件版本号",
+"5": "SN码"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "温湿度传感器",
+"props": {
+"1001": "温度",
+"1002": "相对湿度"
+},
+"vlist": {}
+},
+"3": {
+"events": {
+"1001": "电量低"
+},
+"name": "电池",
+"props": {
+"1003": "电池电量"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:temperature-humidity-sensor:0000A00A:xiaomi-mini:1:0000D063"
+},
+"urn:miot-spec-v2:device:timer:0000A0BD:hoto-kt:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"2": {
+"events": {
+"1024": "正计时超时停止计时",
+"1025": "倒计时结束"
+},
+"name": "计时器1",
+"props": {},
+"vlist": {}
+},
+"3": {
+"events": {
+"1024": "正计时超时停止计时",
+"1025": "倒计时结束"
+},
+"name": "计时器2",
+"props": {},
+"vlist": {}
+},
+"4": {
+"events": {
+"1001": "电量低"
+},
+"name": "电池",
+"props": {},
+"vlist": {}
+},
+"5": {
+"events": {
+"1022": "自定义事件1"
+},
+"name": "BLE专用自定义服务",
+"props": {
+"1": "自定义参数1"
+},
+"vlist": {
+"1:1": "单击",
+"1:2": "双击",
+"1:3": "顺时针旋转",
+"1:4": "长按",
+"1:5": "逆时针旋转"
+}
+},
+"6": {
+"events": {},
+"name": "自定义",
+"props": {
+"1": "音量控制"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:timer:0000A0BD:hoto-kt:1"
+},
+"urn:miot-spec-v2:device:video-doorbell:0000A03A:loock-v02:1": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "企业标志",
+"2": "产品模型",
+"3": "设备id",
+"4": "固件版本"
+},
+"vlist": {}
+},
+"3": {
+"events": {},
+"name": "电池",
+"props": {
+"1": "电池电量"
+},
+"vlist": {}
+},
+"4": {
+"events": {
+"1": "门铃响了",
+"2": "有人经过",
+"3": "有人停留"
+},
+"name": "可视门铃",
+"props": {
+"1": "夜视功能",
+"2": "宽动态范围模式",
+"3": "图像畸变矫正",
+"4": "云存视频id",
+"5": "当前时间"
+},
+"vlist": {
+"1:0": "自动",
+"1:1": "打开",
+"1:2": "关闭"
+}
+},
+"5": {
+"events": {},
+"name": "移动侦测",
+"props": {
+"1": "移动侦测",
+"2": "侦测灵敏度"
+},
+"vlist": {
+"2:0": "低",
+"2:1": "高",
+"2:2": "中"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:video-doorbell:0000A03A:loock-v02:1"
+},
+"urn:miot-spec-v2:device:water-dispenser:0000A0A1:yunmi-v1:1": {
+"services": {
+"2": {
+"events": {},
+"name": "饮水机",
+"props": {
+"2": "工作状态"
+},
+"vlist": {
+"2:0": "关机",
+"2:1": "待机中",
+"2:2": "出水",
+"2:3": "制冷中",
+"2:4": "清洗中",
+"2:5": "清洗完成",
+"2:6": "排水中",
+"2:7": "缺水中"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:water-dispenser:0000A0A1:yunmi-v1:1"
+},
+"urn:miot-spec-v2:device:water-heater:0000A02A:viomi-u12:1": {
+"services": {
+"1": {
+"events": {},
+"name": "Device Information",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "Device Serial Number",
+"4": "Current Firmware Version"
+},
+"vlist": {}
+},
+"2": {
+"events": {},
+"name": "Water Heater",
+"props": {
+"1": "Target Temperature",
+"2": "Temperature",
+"3": "Status",
+"4": "Switch Status"
+},
+"vlist": {
+"3:0": "Off",
+"3:1": "Idle",
+"3:2": "Busy",
+"3:3": "Preheat"
+}
+}
+},
+"urn": "urn:miot-spec-v2:device:water-heater:0000A02A:viomi-u12:1"
+},
+"urn:miot-spec-v2:device:water-purifier:0000A013:xiaomi-lx33:2": {
+"services": {
+"1": {
+"events": {},
+"name": "设备信息",
+"props": {
+"1": "Device Manufacturer",
+"2": "Device Model",
+"3": "设备ID",
+"4": "Current Firmware Version",
+"5": "SN码"
+},
+"vlist": {}
+},
+"2": {
+"events": {
+"1": "自动冲洗完成"
+},
+"name": "净水器",
+"props": {
+"1": "故障",
+"2": "工作状态",
+"3": "温度",
+"4": "无陈水模式",
+"5": "管线机对接",
+"7": "假期模式"
+},
+"vlist": {
+"2:1": "Idle",
+"2:2": "Busy",
+"4:0": "Default",
+"4:1": "Quality",
+"4:2": "Save"
+}
+},
+"3": {
+"events": {},
+"name": "复合滤芯",
+"props": {
+"1": "滤芯剩余寿命",
+"2": "滤芯剩余时间",
+"3": "滤芯已使用时间",
+"4": "滤芯已使用流量",
+"5": "滤芯剩余流量",
+"6": "防伪标识"
+},
+"vlist": {}
+},
+"4": {
+"events": {},
+"name": "TDS检测",
+"props": {
+"2": "直饮水TDS"
+},
+"vlist": {}
+},
+"5": {
+"events": {},
+"name": "RO滤芯",
+"props": {
+"1": "滤芯剩余寿命",
+"2": "滤芯剩余时间",
+"3": "滤芯已使用时间",
+"4": "滤芯已使用流量",
+"5": "滤芯剩余流量",
+"6": "防伪标识"
+},
+"vlist": {}
+},
+"6": {
+"events": {},
+"name": "勿扰",
+"props": {
+"1": "勿扰"
+},
+"vlist": {}
+},
+"7": {
+"events": {},
+"name": "饮水机",
+"props": {
+"1": "杯量设置",
+"2": "出水杯量",
+"3": "出水量(毫升)"
+},
+"vlist": {
+"2:0": "上次杯量",
+"2:1": "杯量1",
+"2:2": "杯量2",
+"2:3": "杯量3",
+"2:4": "杯量4",
+"2:5": "杯量5",
+"2:6": "杯量6"
+}
+},
+"8": {
+"events": {
+"1": "制水完成"
+},
+"name": "用水详情",
+"props": {
+"1": "本次制水时长",
+"2": "本次制水纯水出水量(毫升)",
+"3": "统计用出水水质"
+},
+"vlist": {}
+}
+},
+"urn": "urn:miot-spec-v2:device:water-purifier:0000A013:xiaomi-lx33:2"
+}
+}

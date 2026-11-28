@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MiHome AutoPilot · 智能家居自动化管理后台</title>
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="layout">
+    <!-- 左侧固定导航栏 -->
+    <aside class="sidebar">
+      <div class="sb-brand">
+        <img class="sb-logo" src="/static/icon.svg" alt="MiHome AutoPilot" />
+        <div>
+          <div class="sb-title">AutoPilot</div>
+          <div class="sb-sub">米家 × 中枢管理台</div>
+        </div>
+      </div>
+
+      <nav class="sb-nav" id="sb-nav">
+        <button class="nav-item active" data-page="dashboard"><span>📊</span><span>概览</span></button>
+        <button class="nav-item" data-page="automations"><span>⚡</span><span>自动化</span></button>
+        <button class="nav-item" data-page="chat"><span>💬</span><span>问 AI</span></button>
+        <button class="nav-item" data-page="studio"><span>✨</span><span>新建自动化</span></button>
+        <button class="nav-item" data-page="devices"><span>🏠</span><span>设备与网关</span></button>
+        <button class="nav-item" data-page="variables"><span>🔧</span><span>中枢变量</span></button>
+        <button class="nav-item" data-page="evolution"><span>🧠</span><span>进化中心</span></button>
+        <button class="nav-item" data-page="settings"><span>⚙️</span><span>系统设置</span></button>
+      </nav>
+
+      <div class="sb-footer">
+        <div class="sb-status">
+          <span id="sb-cloud-dot" class="dot"></span>
+          <span id="sb-cloud-txt">米家：未登录</span>
+        </div>
+        <div class="sb-status">
+          <span id="sb-gw-dot" class="dot"></span>
+          <span id="sb-gw-txt">中枢：未连接</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 右侧主区域 -->
+    <div class="workspace">
+      <header class="header">
+        <div class="header-left">
+          <h1 id="page-title">概览</h1>
+          <span id="page-desc" class="header-desc">全屋设备、自动化运行与双边同步状态</span>
+        </div>
+        <div class="header-right">
+          <button class="btn primary" onclick="navTo('studio')">+ 新建自动化</button>
+          <select id="theme-select" class="theme-select" title="切换主题">
+            <option value="auto">跟随系统</option>
+            <option value="light">浅色</option>
+            <option value="dark">深色</option>
+          </select>
+        </div>
+      </header>
+
+      <main class="main">
+        <!-- 1. 概览 Dashboard -->
+        <section id="page-dashboard" class="page active">
+          <div id="dash-setup-banner" class="alert-banner hidden">
+            <div>
+              <strong>尚未完成米家或中枢网关连接</strong>
+              <span class="muted">请先在「设备与网关」中扫码登录并连接中枢，即可解锁全屋自动化创建与管理。</span>
+            </div>
+            <button class="btn primary" onclick="navTo('devices')">前往连接 →</button>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">全屋设备 / 房间</div>
+              <div class="kpi-val" id="kpi-devices">0</div>
+              <div class="kpi-sub" id="kpi-rooms">0 个房间</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">中枢极客版自动化</div>
+              <div class="kpi-val" id="kpi-gw-autos">0</div>
+              <div class="kpi-sub">本地高可靠执行</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">米家 App 云端场景</div>
+              <div class="kpi-val" id="kpi-mh-autos">0</div>
+              <div class="kpi-sub">云端 / 围栏 / 小爱</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">托管规则 / 中枢变量</div>
+              <div class="kpi-val" id="kpi-managed">0</div>
+              <div class="kpi-sub" id="kpi-vars">0 个中枢变量</div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <h2>最近托管的自动化</h2>
+                <button class="btn ghost" onclick="navTo('automations')">查看全部 →</button>
+              </div>
+              <div id="dash-recent-autos" class="list-stack"></div>
+            </div>
+            <div class="card">
+              <div class="card-head">
+                <h2>待处理优化提案</h2>
+                <button class="btn ghost" onclick="navTo('evolution')">进入进化中心 →</button>
+              </div>
+              <div id="dash-proposals" class="list-stack"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. 自动化全景 Automations -->
+        <section id="page-automations" class="page">
+          <div class="card">
+            <div class="toolbar">
+              <div class="seg-group" id="auto-filter-group">
+                <button class="seg active" data-filter="all">全部</button>
+                <button class="seg" data-filter="managed">本工具托管 [AP]</button>
+                <button class="seg" data-filter="gateway">中枢极客版</button>
+                <button class="seg" data-filter="mihome">米家云端</button>
+              </div>
+              <div class="inline-group">
+                <input id="auto-search" type="text" placeholder="搜索自动化名称…" style="width:200px" />
+                <button id="btn-refresh-autos" class="btn">刷新</button>
+              </div>
+            </div>
+            <div id="autos-table-wrap" class="table-wrap"></div>
+          </div>
+        </section>
+
+        <!-- 2.5 问 AI Chat -->
+        <section id="page-chat" class="page">
+          <div class="card chat-card">
+            <div class="card-head">
+              <h2>问 AI（排错 / 答疑 / 建自动化）</h2>
+              <div class="inline-group">
+                <span id="chat-state" class="pill muted">空闲</span>
+                <button id="btn-chat-clear" class="btn ghost">清空对话</button>
+              </div>
+            </div>
+
+            <div id="chat-log" class="chat-log">
+              <div class="chat-empty">
+                <div class="chat-empty-icon">💬</div>
+                <p><strong>有什么问题都可以直接问。</strong></p>
+                <p class="hint">AI 能查你家真实设备、自动化和运行日志，也会解释清楚他是怎么判断的。</p>
+                <div class="chip-row" style="justify-content:center;margin-top:14px">
+                  <button class="chip" onclick="chatQuick('我书房那条自动关灯没反应，帮我看看')">🔍 自动化没反应</button>
+                  <button class="chip" onclick="chatQuick('现在家里哪些设备离线了？')">📴 哪些设备离线</button>
+                  <button class="chip" onclick="chatQuick('帮我建一条书房无人10分钟自动关灯的自动化')">✨ 帮我建自动化</button>
+                  <button class="chip" onclick="chatQuick('这个家里现在一共有什么自动化？')">📋 看看现有自动化</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="chat-input-bar">
+              <textarea id="chat-text" rows="1" placeholder="例：客厅灯昨晚自己亮了，帮我查一下是哪条自动化干的"></textarea>
+              <button id="btn-chat-send" class="btn primary">发送</button>
+            </div>
+            <p class="hint" style="margin:8px 0 0">
+              提示：AI 只能「提议」改动，任何真正创建/启停都会先给你一张确认卡片，你点了才会生效。
+            </p>
+          </div>
+        </section>
+
+        <!-- 3. 新建自动化 Studio -->
+        <section id="page-studio" class="page">
+          <div class="studio-grid">
+            <!-- 左栏：配置区 -->
+            <div class="card">
+              <div class="studio-mode-bar">
+                <div class="seg-group" id="studio-mode-group">
+                  <button class="seg active" data-mode="ai">✨ AI 自然语言创建（推荐）</button>
+                  <button class="seg" data-mode="builder">⚙️ 可视化自由编排（免 AI）</button>
+                </div>
+              </div>
+
+              <!-- 公共配置：执行落点与变量 -->
+              <div class="studio-common">
+                <div class="form-row">
+                  <label>执行位置（你想把自动化建在哪里？）</label>
+                  <div class="seg-group" id="placement-group">
+                    <button class="seg active" data-val="auto">智能推荐</button>
+                    <button class="seg" data-val="gateway_only">仅中枢本地</button>
+                    <button class="seg" data-val="mihome_only">仅米家云端</button>
+                    <button class="seg" data-val="dual_bridged">米家 × 中枢双边联动</button>
+                  </div>
+                </div>
+                <label class="checkbox" style="font-size:13px">
+                  <input type="checkbox" id="use-vars-toggle" checked />
+                  允许 AI 自主决策是否引用中枢全局变量
+                </label>
+              </div>
+
+              <!-- 模式 A：AI 自然语言创建 -->
+              <div id="studio-ai-pane">
+                <div id="ai-key-warn" class="alert-banner hidden" style="margin-bottom:12px">
+                  <span>尚未配置 AI API Key，请先填写后再使用自然语言规划（也可切换到「可视化自由编排」免 AI 创建）。</span>
+                  <button class="btn" onclick="navTo('settings')">去配置 →</button>
+                </div>
+                <div class="form-row">
+                  <label>快捷示例（支持多传感器交叉验证、多设备联动、双边协同）</label>
+                  <div class="chip-row">
+                    <button class="chip" onclick="fillPrompt('主卧两个传感器都无人保持5分钟后关闭主灯和台灯')">💡 多传感器防误关多灯</button>
+                    <button class="chip" onclick="fillPrompt('阳台门窗打开超过 2 分钟自动关闭客厅空调')">🚪 开窗关空调</button>
+                    <button class="chip" onclick="fillPrompt('离家时自动关闭全屋灯具和空调')">🏠 离家双边同步</button>
+                    <button class="chip" onclick="fillPrompt('大门打开超过 1 分钟未关，让小爱音箱语音提醒')">🔊 异常小爱播报</button>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <label>用大白话描述你的需求（AI 会自动匹配你家的实际设备数量与房间布局）</label>
+                  <textarea id="ai-prompt" rows="4" placeholder="例如：晚上客厅有人且光线暗时开吸顶灯和灯带，两个存在传感器都无人 5 分钟后关灯…"></textarea>
+                </div>
+                <div class="actions">
+                  <button id="btn-ai-plan" class="btn primary">生成方案预览 →</button>
+                </div>
+                <div id="clarify-box" class="clarify-box hidden"></div>
+              </div>
+
+              <!-- 模式 B：无限扩展可视化自由编排 -->
+              <div id="studio-builder-pane" class="hidden">
+                <div class="form-row">
+                  <label>自动化名称</label>
+                  <input id="b-name" type="text" placeholder="例如：客厅多传感器智能照明" />
+                </div>
+
+                <div class="builder-sec">
+                  <div class="builder-head">
+                    <strong>1. 触发条件 (Triggers)</strong>
+                    <div class="inline-group">
+                      <select id="b-trig-logic" style="width:auto;font-size:12px">
+                        <option value="any">任一满足即触发 (OR)</option>
+                        <option value="all">全部同时满足 (AND)</option>
+                      </select>
+                      <button class="btn" onclick="addTriggerRow()">+ 添加触发</button>
+                    </div>
+                  </div>
+                  <div id="b-triggers"></div>
+                </div>
+
+                <div class="builder-sec">
+                  <div class="builder-head">
+                    <strong>2. 附加条件 (Conditions，可选)</strong>
+                    <div class="inline-group">
+                      <select id="b-cond-logic" style="width:auto;font-size:12px">
+                        <option value="all">全部满足 (AND)</option>
+                        <option value="any">任一满足 (OR)</option>
+                      </select>
+                      <button class="btn" onclick="addConditionRow()">+ 添加条件</button>
+                    </div>
+                  </div>
+                  <div id="b-conditions"></div>
+                </div>
+
+                <div class="builder-sec">
+                  <div class="builder-head">
+                    <strong>3. 执行动作 (Actions)</strong>
+                    <button class="btn" onclick="addActionRow()">+ 添加动作</button>
+                  </div>
+                  <div id="b-actions"></div>
+                </div>
+
+                <div class="actions">
+                  <button id="btn-builder-compile" class="btn primary">编译并生成预览 →</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 右栏：实时预览与部署 -->
+            <div class="card studio-preview">
+              <div class="card-head">
+                <h2>方案预览与校验</h2>
+                <span id="preview-badge" class="pill muted">待生成</span>
+              </div>
+              <div id="preview-empty" class="empty-state">
+                <p>在左侧用 AI 描述或自由编排规则后，点击「生成方案预览」</p>
+                <p class="muted">系统会自动匹配中枢/米家/双边桥接，并用 MIoT 官方规格做安全校验。</p>
+              </div>
+              <div id="preview-ready" class="hidden">
+                <div id="preview-body"></div>
+                <div class="deploy-bar">
+                  <label class="checkbox"><input type="checkbox" id="deploy-enable" /> 部署后立即启用</label>
+                  <button id="btn-deploy" class="btn primary">确认并安全部署</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. 设备与网关 Devices & Gateway -->
+        <section id="page-devices" class="page">
+          <div class="grid-2">
+            <div class="card">
+              <h2>米家账号登录</h2>
+              <div id="cloud-login-state" class="state-banner muted">尚未登录米家账号</div>
+              <div class="actions">
+                <button id="btn-qr" class="btn primary">获取登录二维码</button>
+                <button id="btn-logout" class="btn ghost hidden">退出登录</button>
+              </div>
+              <div id="qr-box" class="qr-box hidden">
+                <img id="qr-img" alt="米家扫码登录二维码" />
+                <p class="hint">请打开手机「米家 App」扫一扫确认登录…</p>
+              </div>
+            </div>
+
+            <div class="card">
+              <h2>家庭与中枢网关连接</h2>
+              <div id="gw-conn-state" class="state-banner muted">中枢网关尚未连接</div>
+              <div class="grid-2" style="gap:10px">
+                <div class="form-row">
+                  <label>当前家庭</label>
+                  <select id="home-select"><option value="">-- 登录后自动识别 --</option></select>
+                </div>
+                <div class="form-row">
+                  <label>中枢网关</label>
+                  <div class="inline-group">
+                    <select id="hub-select"><option value="">-- 登录后自动加载 --</option></select>
+                    <button id="btn-load-hubs" class="btn">刷新</button>
+                  </div>
+                </div>
+              </div>
+              <div class="form-row">
+                <label>网关局域网 IP（留空自动识别）</label>
+                <input id="gw-host" type="text" placeholder="例如 192.168.1.100" />
+              </div>
+              <div class="actions">
+                <button id="btn-connect-gw" class="btn primary">连接中枢网关</button>
+                <button id="btn-scan-home" class="btn">扫描全屋设备</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>设备列表与歧义校准</h2>
+              <div class="inline-group">
+                <select id="dev-room-filter" style="width:140px"><option value="all">全部房间</option></select>
+                <input id="dev-search" type="text" placeholder="搜索设备名/型号…" style="width:180px" />
+              </div>
+            </div>
+            <div id="cal-banner" class="hidden" style="margin-bottom:12px"></div>
+            <div id="devices-table-wrap" class="table-wrap"></div>
+          </div>
+        </section>
+
+        <!-- 5. 中枢变量 Variables -->
+        <section id="page-variables" class="page">
+          <div class="card">
+            <div class="toolbar">
+              <div class="inline-group">
+                <select id="var-scope-filter" style="width:140px">
+                  <option value="all">全部变量</option>
+                  <option value="global">仅全局变量</option>
+                  <option value="local">仅局部变量</option>
+                </select>
+                <input id="var-search" type="text" placeholder="搜索变量名…" style="width:180px" />
+              </div>
+              <button id="btn-refresh-vars" class="btn primary">刷新变量与引用</button>
+            </div>
+            <div id="vars-table-wrap" class="table-wrap"></div>
+          </div>
+        </section>
+
+        <!-- 6. 进化中心 Evolution -->
+        <section id="page-evolution" class="page">
+          <div class="card">
+            <div class="card-head">
+              <h2>L2 运行验效与调优提案</h2>
+              <button id="btn-evo-scan" class="btn primary">立即扫描日志验效</button>
+            </div>
+            <div id="proposals-list" class="list-stack"></div>
+          </div>
+          <div class="grid-2">
+            <div class="card">
+              <h2>L1 设备健康度事实</h2>
+              <div id="facts-list" class="list-stack"></div>
+            </div>
+            <div class="card">
+              <h2>L3 家庭长期偏好规则</h2>
+              <div class="inline-group" style="margin-bottom:10px">
+                <input id="rule-title" type="text" placeholder="规则标题" />
+                <input id="rule-content" type="text" placeholder="规则内容" />
+                <button id="btn-add-rule" class="btn">添加</button>
+              </div>
+              <div id="rules-list" class="list-stack"></div>
+            </div>
+          </div>
+          <div class="card">
+            <h2>内置 AI 必学规范（12 条通用避坑准则）</h2>
+            <p class="hint">每次 AI 规划自动化时都会自动注入并严格遵守这些规则，避免误关灯、只读属性写入、枚举踩坑与双边死循环。</p>
+            <details style="margin-top:8px">
+              <summary class="btn" style="display:inline-block;cursor:pointer">查看全部 12 条规范</summary>
+              <pre id="mandatory-rules-box" class="json-box" style="white-space:pre-wrap;max-height:360px"></pre>
+            </details>
+          </div>
+        </section>
+
+        <!-- 7. 系统设置 Settings -->
+        <section id="page-settings" class="page">
+          <div class="card">
+            <h2>AI 模型与双边桥接设置</h2>
+            <div class="grid-2">
+              <div>
+                <div class="form-row">
+                  <label>AI 接口协议</label>
+                  <select id="cfg-ai-protocol">
+                    <option value="openai">OpenAI 兼容 (/v1/chat/completions)</option>
+                    <option value="anthropic">Anthropic Claude (/v1/messages)</option>
+                    <option value="gemini">Google Gemini (/v1beta/models)</option>
+                  </select>
+                </div>
+                <div class="form-row"><label>API Base URL</label><input id="cfg-ai-url" type="text" placeholder="https://api.openai.com/v1" /></div>
+                <div class="form-row"><label>API Key（留空表示保留已保存密钥）</label><input id="cfg-ai-key" type="password" placeholder="sk-..." /></div>
+                <div class="form-row">
+                  <label>模型名称（先拉取模型再选择，或手动输入）</label>
+                  <div class="inline-group" style="margin-bottom:6px">
+                    <select id="cfg-model-select"><option value="">-- 点击右侧拉取模型 --</option></select>
+                    <button id="btn-fetch-models" class="btn">拉取模型列表</button>
+                  </div>
+                  <input id="cfg-ai-model" type="text" placeholder="也可以直接输入模型名，如 gpt-4o-mini" />
+                </div>
+              </div>
+              <div>
+                <div class="form-row"><label>托管场景名前缀（安全隔离）</label><input id="cfg-prefix" type="text" /></div>
+                <div class="form-row"><label class="checkbox"><input type="checkbox" id="cfg-prefer-virtual" /> 双边联动默认优先使用「中枢虚拟事件总线」</label></div>
+                <div class="form-row"><label class="checkbox"><input type="checkbox" id="cfg-allow-switch" /> 允许使用米极桥/虚拟开关作为可选桥梁</label></div>
+              </div>
+            </div>
+            <div class="actions">
+              <button id="btn-save-cfg" class="btn primary">保存设置</button>
+              <button id="btn-test-ai" class="btn">用当前表单测试连通性</button>
+            </div>
+            <p id="cfg-msg" class="hint"></p>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>历史备份快照</h2>
+              <button id="btn-refresh-backups" class="btn">刷新</button>
+            </div>
+            <div id="backups-table-wrap" class="table-wrap"></div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- 详情抽屉/弹窗 -->
+  <div id="detail-modal" class="modal hidden">
+    <div class="modal-backdrop" onclick="closeDetail()"></div>
+    <div class="modal-card">
+      <div class="card-head">
+        <h2 id="detail-title">自动化详情</h2>
+        <button class="btn" onclick="closeDetail()">关闭</button>
+      </div>
+      <div id="detail-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

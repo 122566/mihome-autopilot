@@ -1,0 +1,57 @@
+# MiHome AutoPilot — Docker Compose
+#
+# ⚠️ 网络模式说明（这是本文件最重要的一段）
+#
+# 中枢网关在家庭局域网里（如 http://192.168.1.100:80），容器必须能直接访问它。
+#   * Linux：`network_mode: host` 最好用，容器和宿主共用网络栈，直连局域网无碍。
+#   * macOS / Windows（Docker Desktop）：**host 模式不真正生效**，容器在虚拟机里，
+#     访问不到 192.168.x。两种解法：
+#       ① 用 ports 映射 + 在「设备与网关」页把网关地址填成宿主的局域网 IP
+#          （macOS 上容器可通过 host.docker.internal 回连宿主，但直连 192.168 不行）
+#       ② 让宿主上的代理代连（本机 Clash/FlClash 之类），配置见下 proxy 段落
+#
+# 默认给的是「ports 映射」版本，跨平台都能起来。Linux 用户想最省事就切到 host 模式。
+
+services:
+  mihome-autopilot:
+    build:
+      context: .
+      args:
+        # 国内构建加速；境外删掉这行即可
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}
+    image: mihome-autopilot:latest
+    container_name: mihome-autopilot
+    restart: unless-stopped
+
+    ports:
+      - "8788:8788"
+
+    # Linux 用户如果要容器直连家庭局域网，把上面 ports 换成下面这行：
+    # network_mode: host
+
+    environment:
+      - TZ=Asia/Shanghai
+      - AUTOPILOT_DATA_DIR=/app/data
+      - AUTOPILOT_KNOWLEDGE_DIR=/app/knowledge
+      # Linux NAS 上想让容器以宿主用户身份写盘时填这两个（可选）
+      # - PUID=1000
+      # - PGID=1000
+
+    volumes:
+      # 数据（配置、SQLite、MIoT Spec 缓存、备份）—— 必须持久化
+      - ./data:/app/data
+      # 学到的东西 —— 让「进化」的成果不随容器消失
+      - ./knowledge/learned:/app/knowledge/learned
+
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8788/healthz', timeout=4).status==200 else 1)"]
+      interval: 60s
+      timeout: 8s
+      start_period: 20s
+      retries: 3
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
