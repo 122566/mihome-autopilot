@@ -1,6 +1,7 @@
 """SQLite 持久化存储层（支持动态 AUTOPILOT_DATA_DIR，线程安全）。"""
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 import threading
@@ -161,17 +162,64 @@ def db_path() -> Path:
     return config.data_dir() / "autopilot.db"
 
 
+# WAL 模式在 bind mount（Docker Desktop 的 virtiofs/gRPC-FUSE、群晖的共享文件夹）
+# 上会间歇性抛 `sqlite3.OperationalError: disk I/O error`。
+# 这不是数据损坏，是文件系统对 mmap/shm 的语义差异导致的瞬时失败 ——
+# 重开连接重试几乎总能成功。所以统一加一层重试，并配一个定期 checkpoint
+# 把 WAL 收进主库，减少 shm/wal 文件长期存在的窗口。
+_IO_RETRY = 4
+_IO_RETRY_SLEEP = 0.12
+
+
+def _raw_connect(ps: str) -> sqlite3.Connection:
+    conn = sqlite3.connect(ps, timeout=15.0, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    # 让 SQLite 在遇到短暂 I/O 问题时自己多等一会儿（毫秒）
+    with contextlib.suppress(sqlite3.Error):
+        conn.execute("PRAGMA busy_timeout = 8000")
+    with contextlib.suppress(sqlite3.Error):
+        conn.execute("PRAGMA synchronous = NORMAL")
+    return conn
+
+
 def _connect() -> sqlite3.Connection:
     p = db_path()
     ps = str(p)
-    conn = sqlite3.connect(ps, timeout=15.0, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    with _LOCK:
-        if ps not in _INITIALIZED_PATHS:
-            conn.executescript(SCHEMA)
-            conn.commit()
-            _INITIALIZED_PATHS.add(ps)
-    return conn
+    last_exc: BaseException | None = None
+    for attempt in range(_IO_RETRY):
+        try:
+            conn = _raw_connect(ps)
+            with _LOCK:
+                if ps not in _INITIALIZED_PATHS:
+                    conn.executescript(SCHEMA)
+                    conn.commit()
+                    _INITIALIZED_PATHS.add(ps)
+            return conn
+        except sqlite3.OperationalError as exc:
+            msg = str(exc).lower()
+            last_exc = exc
+            # 只对「disk I/O error」和锁相关做重试；其它（如表不存在）重试没意义
+            if "disk i/o error" not in msg and "database is locked" not in msg and "unable to open" not in msg:
+                raise
+            time.sleep(_IO_RETRY_SLEEP * (attempt + 1))
+            continue
+    raise last_exc or sqlite3.OperationalError("数据库连接失败")
+
+
+def checkpoint(*, mode: str = "TRUNCATE") -> dict[str, Any]:
+    """把 WAL 收进主库文件。
+
+    WAL 模式下数据先写 -wal 文件，长期不 checkpoint 会让 -wal/-shm
+    一直变大；在 bind mount 上还会放大 I/O 错误的概率。定期收一次最稳。
+    """
+    conn = _connect()
+    try:
+        row = conn.execute(f"PRAGMA wal_checkpoint({mode})").fetchone()
+        return {"result": tuple(row) if row else None, "mode": mode}
+    except sqlite3.Error as exc:
+        return {"error": str(exc), "mode": mode}
+    finally:
+        conn.close()
 
 
 def reset_init_cache() -> None:
@@ -412,16 +460,31 @@ def create_backup(target_type: str, target_id: str, snapshot: Any, *, managed_id
         conn.close()
 
 
-def list_backups(limit: int = 50, managed_id: str = "") -> list[dict[str, Any]]:
+def list_backups(
+    limit: int = 50, managed_id: str = "", reasons: list[str] | None = None
+) -> list[dict[str, Any]]:
+    """列出备份。`reasons` 用于在 **SQL 里** 过滤出可回滚的备份。
+
+    为什么必须在这里过滤（踩过的 P0）：回滚只认 before_update / before_delete 这类备份，
+    但每次启停会各写 2 份 before_toggle / before_scene_toggle。
+    以前的写法是「先 LIMIT 20 再在 Python 里筛 reason」——
+    用户反复启停 10 次就把真正的 before_update 挤出窗口，
+    `latest` 变空 → 走进「新建后从未修改过」分支 → **把整条自动化删掉，还回报「已回滚」**。
+    """
     conn = _connect()
     try:
+        where = []
+        params: list[Any] = []
         if managed_id:
-            rows = conn.execute(
-                "SELECT * FROM backups WHERE managed_id = ? ORDER BY id DESC LIMIT ?",
-                (managed_id, limit),
-            ).fetchall()
-        else:
-            rows = conn.execute("SELECT * FROM backups ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            where.append("managed_id = ?")
+            params.append(managed_id)
+        if reasons:
+            where.append("reason IN (" + ",".join("?" for _ in reasons) + ")")
+            params.extend(reasons)
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
+        rows = conn.execute(
+            f"SELECT * FROM backups{clause} ORDER BY id DESC LIMIT ?", (*params, limit)
+        ).fetchall()
         return [
             {
                 "id": r["id"],
@@ -933,5 +996,140 @@ def chat_job_get(jid: int) -> dict[str, Any] | None:
             "error": r["error"],
             "created_at": r["created_at"],
         }
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- 备份保留策略
+def prune_backups(*, keep_per_target: int = 20, keep_days: int = 90) -> dict[str, int]:
+    """清理旧备份，但**每个目标至少留最新 N 份**。
+
+    为什么要有下限：
+      备份是回滚的唯一依据。如果只按时间清（比如「删 30 天前的」），
+      一条半年没动过的规则会连最后一根救命稻草都被删掉 —— 那时想回滚就没得选了。
+    所以策略是双条件：**超过 keep_days 天才考虑删，且每个 (target_type,target_id)
+    必须保留最近 keep_per_target 份**。
+
+    这两条同时满足才删。宁可多占点空间，也不能让「回滚不了」发生。
+    """
+    now = time.time()
+    cutoff = now - max(1, keep_days) * 86400
+    conn = _connect()
+    removed = 0
+    try:
+        with _LOCK:
+            # 每个目标的最新 N 份 id
+            keep_ids: set[int] = set()
+            for r in conn.execute(
+                "SELECT id FROM backups b WHERE ("
+                " SELECT COUNT(*) FROM backups b2 "
+                " WHERE b2.target_type=b.target_type AND b2.target_id=b.target_id "
+                "   AND (b2.created_at > b.created_at OR (b2.created_at = b.created_at AND b2.id > b.id))"
+                f") < {int(keep_per_target)}"
+            ).fetchall():
+                keep_ids.add(int(r["id"]))
+
+            olds = conn.execute(
+                "SELECT id FROM backups WHERE created_at < ?", (cutoff,)
+            ).fetchall()
+            to_del = [int(r["id"]) for r in olds if int(r["id"]) not in keep_ids]
+            for bid in to_del:
+                conn.execute("DELETE FROM backups WHERE id = ?", (bid,))
+            removed = len(to_del)
+            conn.commit()   # ← 必须先提交，VACUUM 不能在事务里跑
+            # 踩过的坑（P1）：原来写成 `if removed: conn.execute("VACUUM")` 紧跟在 DELETE 后面，
+            # 此时 DELETE 已经开启隐式事务，VACUUM 直接抛
+            # `sqlite3.OperationalError: cannot VACUUM from within a transaction`，
+            # 异常穿透 → finally 关连接 → 整个事务回滚 → **一份都没删掉**。
+            # 更阴的是：只在「确实有东西要删」时才触发，空库冒烟测试永远看不出问题，
+            # 于是清理策略上线后一直静默失效。
+            if removed:
+                try:
+                    conn.execute("VACUUM")
+                    conn.commit()
+                except sqlite3.OperationalError:
+                    pass  # 空间回收失败不影响「已经删掉了」这个事实
+    finally:
+        conn.close()
+    return {"removed": removed, "kept_newest_per_target": keep_per_target, "older_than_days": keep_days}
+
+
+def backup_stats() -> dict[str, Any]:
+    """备份库现状：总数、按目标分布、每个目标最旧/最新时间。"""
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT target_type, target_id, COUNT(*) AS n, MIN(created_at) AS oldest, MAX(created_at) AS newest "
+            "FROM backups GROUP BY target_type, target_id ORDER BY n DESC"
+        ).fetchall()
+        total = conn.execute("SELECT COUNT(*) AS n FROM backups").fetchone()["n"]
+        return {
+            "total": int(total),
+            "targets": [
+                {
+                    "target_type": r["target_type"],
+                    "target_id": r["target_id"],
+                    "snapshots": int(r["n"]),
+                    "oldest": r["oldest"],
+                    "newest": r["newest"],
+                }
+                for r in rows
+            ],
+        }
+    finally:
+        conn.close()
+
+
+def clear_chat_history(*, keep_days: int = 30) -> dict[str, int]:
+    """清理聊天与任务记录（这两张表只增不删，长期会撑大库）。"""
+    cutoff = time.time() - max(1, keep_days) * 86400
+    conn = _connect()
+    try:
+        with _LOCK:
+            c1 = conn.execute("DELETE FROM chat_messages WHERE created_at < ?", (cutoff,)).rowcount
+            c2 = conn.execute("DELETE FROM chat_jobs WHERE created_at < ?", (cutoff,)).rowcount
+            conn.commit()
+        return {"chat_messages_removed": int(c1), "chat_jobs_removed": int(c2), "older_than_days": keep_days}
+    finally:
+        conn.close()
+
+
+def list_audit_logs(limit: int = 200, action: str = "") -> list[dict[str, Any]]:
+    """读审计日志（新的在前）。action 非空时只取该动作。"""
+    conn = _connect()
+    try:
+        if action:
+            rows = conn.execute(
+                "SELECT * FROM audit_logs WHERE action = ? ORDER BY id DESC LIMIT ?",
+                (action, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        out = []
+        for r in rows:
+            try:
+                detail = json.loads(r["detail_json"])
+            except Exception:  # noqa: BLE001
+                detail = {}
+            out.append({
+                "id": r["id"], "actor": r["actor"], "action": r["action"],
+                "target_type": r["target_type"], "target_id": r["target_id"],
+                "detail": detail, "created_at": r["created_at"],
+            })
+        return out
+    finally:
+        conn.close()
+
+
+def clear_audit_logs(*, keep_days: int = 90) -> dict[str, int]:
+    cutoff = time.time() - max(1, keep_days) * 86400
+    conn = _connect()
+    try:
+        with _LOCK:
+            c = conn.execute("DELETE FROM audit_logs WHERE created_at < ?", (cutoff,)).rowcount
+            conn.commit()
+        return {"audit_logs_removed": int(c), "older_than_days": keep_days}
     finally:
         conn.close()

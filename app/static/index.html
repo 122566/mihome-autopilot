@@ -8,6 +8,71 @@
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
+  <!-- 图标 sprite：全部内联，随 currentColor 变色，深浅色主题都可继承 -->
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <g id="i-dashboard" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3" width="7.6" height="7.6" rx="2.2"/><rect x="13.4" y="3" width="7.6" height="7.6" rx="2.2"/>
+        <rect x="3" y="13.4" width="7.6" height="7.6" rx="2.2"/><rect x="13.4" y="13.4" width="7.6" height="7.6" rx="2.2"/>
+      </g>
+      <g id="i-bolt" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M13.2 2.4 5.4 13.3h5.4l-.9 8.3 7.9-11.1h-5.4z"/>
+      </g>
+      <g id="i-chat" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20.8 11.6a8.5 8.5 0 0 1-9.1 8.5 9.2 9.2 0 0 1-3.9-.9L3.2 20.8l1.6-4.6a8.4 8.4 0 0 1-1-4A8.5 8.5 0 0 1 12 3a8.5 8.5 0 0 1 8.8 8.6z"/>
+        <path d="M8.6 11.6h.02M12 11.6h.02M15.4 11.6h.02"/>
+      </g>
+      <g id="i-sparkle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M11.5 3 13.3 8 18.3 9.8 13.3 11.6 11.5 16.6 9.7 11.6 4.7 9.8 9.7 8z"/>
+        <path d="M18.4 14.6l.85 2.25L21.5 17.7l-2.25.85L18.4 20.8l-.85-2.25L15.3 17.7l2.25-.85z"/>
+      </g>
+      <g id="i-devices" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 10.6 12 3.4l9 7.2"/><path d="M5.4 9.3V20a1 1 0 0 0 1 1h11.2a1 1 0 0 0 1-1V9.3"/>
+        <path d="M9.7 21v-5.5a1 1 0 0 1 1-1h2.6a1 1 0 0 1 1 1V21"/>
+      </g>
+      <g id="i-sliders" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 7.2h9M18.4 7.2H20M4 12h3.6M11.6 12H20M4 16.8h9M18.4 16.8H20"/>
+        <circle cx="15.2" cy="7.2" r="2.1"/><circle cx="9.4" cy="12" r="2.1"/><circle cx="15.2" cy="16.8" r="2.1"/>
+      </g>
+      <g id="i-brain" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 5.1a3.1 3.1 0 0 0-5.9-1.3A3 3 0 0 0 3.9 7.4a3.1 3.1 0 0 0-.6 4.5A3.1 3.1 0 0 0 4.6 16a3 3 0 0 0 3.1 3 3.1 3.1 0 0 0 4.3 1.5z"/>
+        <path d="M12 5.1a3.1 3.1 0 0 1 5.9-1.3A3 3 0 0 1 20.1 7.4a3.1 3.1 0 0 1 .6 4.5A3.1 3.1 0 0 1 19.4 16a3 3 0 0 1-3.1 3A3.1 3.1 0 0 1 12 20.5z"/>
+        <path d="M12 5.1v15.4"/>
+      </g>
+      <g id="i-settings" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="3.2"/>
+        <path d="M18.9 14.6a1.5 1.5 0 0 0 .3 1.7l.05.05a1.9 1.9 0 1 1-2.7 2.7l-.05-.05a1.5 1.5 0 0 0-1.7-.3 1.5 1.5 0 0 0-.9 1.4v.15a1.9 1.9 0 1 1-3.8 0v-.08a1.5 1.5 0 0 0-1-1.4 1.5 1.5 0 0 0-1.7.3l-.05.05a1.9 1.9 0 1 1-2.7-2.7l.05-.05a1.5 1.5 0 0 0 .3-1.7 1.5 1.5 0 0 0-1.4-.9H3a1.9 1.9 0 1 1 0-3.8h.08a1.5 1.5 0 0 0 1.4-1 1.5 1.5 0 0 0-.3-1.7l-.05-.05a1.9 1.9 0 1 1 2.7-2.7l.05.05a1.5 1.5 0 0 0 1.7.3h.08a1.5 1.5 0 0 0 .9-1.4V3a1.9 1.9 0 1 1 3.8 0v.08a1.5 1.5 0 0 0 .9 1.4 1.5 1.5 0 0 0 1.7-.3l.05-.05a1.9 1.9 0 1 1 2.7 2.7l-.05.05a1.5 1.5 0 0 0-.3 1.7v.08a1.5 1.5 0 0 0 1.4.9h.15a1.9 1.9 0 1 1 0 3.8h-.08a1.5 1.5 0 0 0-1.4.9z"/>
+      </g>
+      <g id="i-search" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="10.6" cy="10.6" r="6.9"/><path d="M20.2 20.2l-4.7-4.7"/>
+      </g>
+      <g id="i-offline" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 3l18 18"/><path d="M8.7 16.6a4.9 4.9 0 0 1 6.6 0"/>
+        <path d="M5.2 13.1a9.7 9.7 0 0 1 3-1.8"/><path d="M16.1 11.4a9.7 9.7 0 0 1 2.8 1.7"/>
+        <path d="M2.4 9.5a14.6 14.6 0 0 1 4.3-2.7"/><path d="M12 20.2h.02"/>
+      </g>
+      <g id="i-list" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 6.6h11M9 12h11M9 17.4h11"/><path d="M4.4 6.6h.02M4.4 12h.02M4.4 17.4h.02"/>
+      </g>
+      <g id="i-robot" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="8" width="16" height="11.6" rx="3.4"/><path d="M12 4.4v3.6"/><circle cx="12" cy="3" r="1.4"/>
+        <path d="M9.2 13h.02M14.8 13h.02"/><path d="M9.6 16.4a3.4 3.4 0 0 0 4.8 0"/>
+        <path d="M1.8 12.4v3.4M22.2 12.4v3.4"/>
+      </g>
+      <g id="i-image" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4.5" width="18" height="15" rx="2.5"/>
+        <circle cx="8.6" cy="10" r="1.7"/>
+        <path d="M3.5 17.5l4.6-4.4a2 2 0 0 1 2.7 0l3.2 3.1 2-1.8a2 2 0 0 1 2.6 0l2.9 2.6"/>
+      </g>
+      <g id="i-check" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4.5 12.5l4.8 4.8L19.5 7"/>
+      </g>
+      <g id="i-x" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 6l12 12M18 6L6 18"/>
+      </g>
+    </defs>
+  </svg>
+
   <div class="layout">
     <!-- 左侧固定导航栏 -->
     <aside class="sidebar">
@@ -20,14 +85,30 @@
       </div>
 
       <nav class="sb-nav" id="sb-nav">
-        <button class="nav-item active" data-page="dashboard"><span>📊</span><span>概览</span></button>
-        <button class="nav-item" data-page="automations"><span>⚡</span><span>自动化</span></button>
-        <button class="nav-item" data-page="chat"><span>💬</span><span>问 AI</span></button>
-        <button class="nav-item" data-page="studio"><span>✨</span><span>新建自动化</span></button>
-        <button class="nav-item" data-page="devices"><span>🏠</span><span>设备与网关</span></button>
-        <button class="nav-item" data-page="variables"><span>🔧</span><span>中枢变量</span></button>
-        <button class="nav-item" data-page="evolution"><span>🧠</span><span>进化中心</span></button>
-        <button class="nav-item" data-page="settings"><span>⚙️</span><span>系统设置</span></button>
+        <button class="nav-item active" data-page="dashboard">
+          <svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-dashboard"/></svg><span>概览</span>
+        </button>
+        <button class="nav-item" data-page="automations">
+          <svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-bolt"/></svg><span>自动化</span>
+        </button>
+        <button class="nav-item" data-page="chat">
+          <svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chat"/></svg><span>问 AI</span>
+        </button>
+        <button class="nav-item" data-page="studio">
+          <svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sparkle"/></svg><span>新建自动化</span>
+        </button>
+        <button class="nav-item" data-page="devices">
+          <svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-devices"/></svg><span>设备与网关</span>
+        </button>
+        <button class="nav-item" data-page="variables">
+          <svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sliders"/></svg><span>中枢变量</span>
+        </button>
+        <button class="nav-item" data-page="evolution">
+          <svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-brain"/></svg><span>健康检查</span>
+        </button>
+        <button class="nav-item" data-page="settings">
+          <svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-settings"/></svg><span>系统设置</span>
+        </button>
       </nav>
 
       <div class="sb-footer">
@@ -64,50 +145,73 @@
         <section id="page-dashboard" class="page active">
           <div id="dash-setup-banner" class="alert-banner hidden">
             <div>
-              <strong>尚未完成米家或中枢网关连接</strong>
-              <span class="muted">请先在「设备与网关」中扫码登录并连接中枢，即可解锁全屋自动化创建与管理。</span>
+              <strong>还没连上</strong>
+              <span class="muted">先扫码登录米家、连上中枢网关，就能开始用了。</span>
             </div>
-            <button class="btn primary" onclick="navTo('devices')">前往连接 →</button>
+            <button class="btn primary" onclick="navTo('devices')">去连接 →</button>
           </div>
 
-          <div class="kpi-grid">
-            <div class="kpi-card">
-              <div class="kpi-label">全屋设备 / 房间</div>
-              <div class="kpi-val" id="kpi-devices">0</div>
-              <div class="kpi-sub" id="kpi-rooms">0 个房间</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">中枢极客版自动化</div>
-              <div class="kpi-val" id="kpi-gw-autos">0</div>
-              <div class="kpi-sub">本地高可靠执行</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">米家 App 云端场景</div>
-              <div class="kpi-val" id="kpi-mh-autos">0</div>
-              <div class="kpi-sub">云端 / 围栏 / 小爱</div>
-            </div>
-            <div class="kpi-card">
-              <div class="kpi-label">托管规则 / 中枢变量</div>
-              <div class="kpi-val" id="kpi-managed">0</div>
-              <div class="kpi-sub" id="kpi-vars">0 个中枢变量</div>
-            </div>
+          <!-- 一句话状态：用户打开就想知道「现在家里怎么样、我要做什么」 -->
+          <div class="card">
+            <div id="dash-verdict" class="evo-summary"></div>
           </div>
 
-          <div class="grid-2">
-            <div class="card">
-              <div class="card-head">
-                <h2>最近托管的自动化</h2>
-                <button class="btn ghost" onclick="navTo('automations')">查看全部 →</button>
+          <!-- 两个主入口：别让用户猜下一步做什么 -->
+          <div class="dash-actions">
+            <button class="dash-action primary" onclick="navTo('studio')">
+              <svg class="da-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sparkle"/></svg>
+              <div><b>新建一条自动化</b><span>用大白话描述，AI 帮你做出来</span></div>
+            </button>
+            <button class="dash-action" onclick="navTo('chat')">
+              <svg class="da-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chat"/></svg>
+              <div><b>哪里不对劲？</b><span>用大白话说一句，它帮你查</span></div>
+            </button>
+          </div>
+
+          <!-- 明细：数字收在折叠里，想看的自己展开 -->
+          <div class="card">
+            <details>
+              <summary style="cursor:pointer;font-weight:600">家里的详细情况</summary>
+              <div class="kpi-grid" style="margin-top:14px">
+                <div class="kpi-card">
+                  <div class="kpi-label">设备 / 房间</div>
+                  <div class="kpi-val" id="kpi-devices">0</div>
+                  <div class="kpi-sub" id="kpi-rooms">0 个房间</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">中枢上的自动化</div>
+                  <div class="kpi-val" id="kpi-gw-autos">0</div>
+                  <div class="kpi-sub">断网也能跑</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">米家里的场景</div>
+                  <div class="kpi-val" id="kpi-mh-autos">0</div>
+                  <div class="kpi-sub">含碰碰贴/手动场景</div>
+                </div>
+                <div class="kpi-card">
+                  <div class="kpi-label">我托管 / 中枢变量</div>
+                  <div class="kpi-val" id="kpi-managed">0</div>
+                  <div class="kpi-sub" id="kpi-vars">0 个变量</div>
+                </div>
               </div>
-              <div id="dash-recent-autos" class="list-stack"></div>
-            </div>
-            <div class="card">
-              <div class="card-head">
-                <h2>待处理优化提案</h2>
-                <button class="btn ghost" onclick="navTo('evolution')">进入进化中心 →</button>
+
+              <div class="grid-2" style="margin-top:16px">
+                <div>
+                  <div class="card-head" style="border:0;padding:0 0 8px">
+                    <h3 style="font-size:14px;margin:0">我建过的自动化</h3>
+                    <button class="btn ghost" onclick="navTo('automations')">查看全部 →</button>
+                  </div>
+                  <div id="dash-recent-autos" class="list-stack"></div>
+                </div>
+                <div>
+                  <div class="card-head" style="border:0;padding:0 8px 8px">
+                    <h3 style="font-size:14px;margin:0">需要你处理的事</h3>
+                    <button class="btn ghost" onclick="navTo('evolution')">查看健康检查 →</button>
+                  </div>
+                  <div id="dash-proposals" class="list-stack"></div>
+                </div>
               </div>
-              <div id="dash-proposals" class="list-stack"></div>
-            </div>
+            </details>
           </div>
         </section>
 
@@ -143,19 +247,24 @@
 
             <div id="chat-log" class="chat-log">
               <div class="chat-empty">
-                <div class="chat-empty-icon">💬</div>
+                <div class="chat-empty-icon"><svg class="ic-lg" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-robot"/></svg></div>
                 <p><strong>有什么问题都可以直接问。</strong></p>
                 <p class="hint">AI 能查你家真实设备、自动化和运行日志，也会解释清楚他是怎么判断的。</p>
                 <div class="chip-row" style="justify-content:center;margin-top:14px">
-                  <button class="chip" onclick="chatQuick('我书房那条自动关灯没反应，帮我看看')">🔍 自动化没反应</button>
-                  <button class="chip" onclick="chatQuick('现在家里哪些设备离线了？')">📴 哪些设备离线</button>
-                  <button class="chip" onclick="chatQuick('帮我建一条书房无人10分钟自动关灯的自动化')">✨ 帮我建自动化</button>
-                  <button class="chip" onclick="chatQuick('这个家里现在一共有什么自动化？')">📋 看看现有自动化</button>
+                  <button class="chip" onclick="chatQuick('我书房那条自动关灯没反应，帮我看看')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/></svg>自动化没反应</button>
+                  <button class="chip" onclick="chatQuick('现在家里哪些设备离线了？')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-offline"/></svg>哪些设备离线</button>
+                  <button class="chip" onclick="chatQuick('帮我建一条书房无人10分钟自动关灯的自动化')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sparkle"/></svg>帮我建自动化</button>
+                  <button class="chip" onclick="chatQuick('这个家里现在一共有什么自动化？')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-list"/></svg>看看现有自动化</button>
                 </div>
               </div>
             </div>
 
+            <div id="chat-attach-preview" class="chat-attach-preview hidden"></div>
             <div class="chat-input-bar">
+              <button id="btn-chat-attach" class="btn ghost chat-attach-btn" title="上传图片（截图、照片都行）">
+                <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-image"/></svg>
+              </button>
+              <input id="chat-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden />
               <textarea id="chat-text" rows="1" placeholder="例：客厅灯昨晚自己亮了，帮我查一下是哪条自动化干的"></textarea>
               <button id="btn-chat-send" class="btn primary">发送</button>
             </div>
@@ -172,20 +281,22 @@
             <div class="card">
               <div class="studio-mode-bar">
                 <div class="seg-group" id="studio-mode-group">
-                  <button class="seg active" data-mode="ai">✨ AI 自然语言创建（推荐）</button>
-                  <button class="seg" data-mode="builder">⚙️ 可视化自由编排（免 AI）</button>
+                  <button class="seg active" data-mode="ai"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sparkle"/></svg>AI 自然语言创建（推荐）</button>
+                  <button class="seg" data-mode="builder"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sliders"/></svg>可视化自由编排（免 AI）</button>
                 </div>
               </div>
 
               <!-- 公共配置：执行落点与变量 -->
               <div class="studio-common">
                 <div class="form-row">
-                  <label>执行位置（你想把自动化建在哪里？）</label>
+                  <label>运行方式</label>
                   <div class="seg-group" id="placement-group">
-                    <button class="seg active" data-val="auto">智能推荐</button>
-                    <button class="seg" data-val="gateway_only">仅中枢本地</button>
-                    <button class="seg" data-val="mihome_only">仅米家云端</button>
-                    <button class="seg" data-val="dual_bridged">米家 × 中枢双边联动</button>
+                    <button class="seg active" data-val="auto">让它自己选（推荐）</button>
+                    <button class="seg" data-val="gateway_only">断网也要能用</button>
+                    <button class="seg" data-val="mihome_only">必须走米家云端</button>
+                  </div>
+                  <div class="hint" id="placement-hint" style="margin-top:6px">
+                    系统会根据设备接在哪一侧，自动选最快最稳的方式。不懂就别改。
                   </div>
                 </div>
                 <label class="checkbox" style="font-size:13px">
@@ -203,10 +314,10 @@
                 <div class="form-row">
                   <label>快捷示例（支持多传感器交叉验证、多设备联动、双边协同）</label>
                   <div class="chip-row">
-                    <button class="chip" onclick="fillPrompt('主卧两个传感器都无人保持5分钟后关闭主灯和台灯')">💡 多传感器防误关多灯</button>
-                    <button class="chip" onclick="fillPrompt('阳台门窗打开超过 2 分钟自动关闭客厅空调')">🚪 开窗关空调</button>
-                    <button class="chip" onclick="fillPrompt('离家时自动关闭全屋灯具和空调')">🏠 离家双边同步</button>
-                    <button class="chip" onclick="fillPrompt('大门打开超过 1 分钟未关，让小爱音箱语音提醒')">🔊 异常小爱播报</button>
+                    <button class="chip" onclick="fillPrompt('主卧两个传感器都无人保持5分钟后关闭主灯和台灯')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sparkle"/></svg>多传感器防误关多灯</button>
+                    <button class="chip" onclick="fillPrompt('阳台门窗打开超过 2 分钟自动关闭客厅空调')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-devices"/></svg>开窗关空调</button>
+                    <button class="chip" onclick="fillPrompt('离家时自动关闭全屋灯具和空调')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-devices"/></svg>离家双边同步</button>
+                    <button class="chip" onclick="fillPrompt('大门打开超过 1 分钟未关，让小爱音箱语音提醒')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chat"/></svg>异常小爱播报</button>
                   </div>
                 </div>
                 <div class="form-row">
@@ -221,9 +332,14 @@
 
               <!-- 模式 B：无限扩展可视化自由编排 -->
               <div id="studio-builder-pane" class="hidden">
+                <div id="builder-hint" class="alert-banner hidden" style="margin-bottom:14px">
+                  <span id="builder-hint-text"></span>
+                  <button class="btn" onclick="loadBuilderCatalog()">重新加载设备</button>
+                </div>
+
                 <div class="form-row">
-                  <label>自动化名称</label>
-                  <input id="b-name" type="text" placeholder="例如：客厅多传感器智能照明" />
+                  <label>给这条自动化起个名字</label>
+                  <input id="b-name" type="text" placeholder="例如：书房有人自动开灯 / 离家关全屋灯" />
                 </div>
 
                 <div class="builder-sec">
@@ -281,8 +397,9 @@
               <div id="preview-ready" class="hidden">
                 <div id="preview-body"></div>
                 <div class="deploy-bar">
-                  <label class="checkbox"><input type="checkbox" id="deploy-enable" /> 部署后立即启用</label>
-                  <button id="btn-deploy" class="btn primary">确认并安全部署</button>
+                  <label class="checkbox"><input type="checkbox" id="deploy-enable" checked /> 马上开始工作（推荐）</label>
+                  <div class="hint" style="margin-top:4px">不勾的话只是先建好、不生效，之后要手动点「启用」。</div>
+                  <button id="btn-deploy" class="btn primary">保存并让它开始工作</button>
                 </div>
               </div>
             </div>
@@ -365,33 +482,74 @@
 
         <!-- 6. 进化中心 Evolution -->
         <section id="page-evolution" class="page">
+          <!-- 顶部：一句话说清这页是干嘛的 + 唯一的主操作 -->
           <div class="card">
             <div class="card-head">
-              <h2>L2 运行验效与调优提案</h2>
-              <button id="btn-evo-scan" class="btn primary">立即扫描日志验效</button>
+              <div>
+                <h2>健康检查</h2>
+                <p class="hint" style="margin:6px 0 0">
+                  看看你家的自动化最近跑得怎么样：有没有该触发的没触发、有没有设备掉线、
+                  有没有哪条规则在偷偷报错。检查一次大约 10 秒。
+                </p>
+              </div>
+              <button id="btn-evo-scan" class="btn primary">检查一下</button>
             </div>
+            <div id="evolution-summary" class="evo-summary"></div>
+          </div>
+
+          <!-- 需要你处理的事：只有真的有才显示 -->
+          <div class="card" id="evo-actions-card">
+            <h2>需要你处理的事</h2>
             <div id="proposals-list" class="list-stack"></div>
           </div>
-          <div class="grid-2">
-            <div class="card">
-              <h2>L1 设备健康度事实</h2>
-              <div id="facts-list" class="list-stack"></div>
-            </div>
-            <div class="card">
-              <h2>L3 家庭长期偏好规则</h2>
-              <div class="inline-group" style="margin-bottom:10px">
-                <input id="rule-title" type="text" placeholder="规则标题" />
-                <input id="rule-content" type="text" placeholder="规则内容" />
-                <button id="btn-add-rule" class="btn">添加</button>
-              </div>
-              <div id="rules-list" class="list-stack"></div>
-            </div>
-          </div>
+
+          <!-- 运行情况：把 L1/L2/L3 翻成人话 -->
           <div class="card">
-            <h2>内置 AI 必学规范（12 条通用避坑准则）</h2>
-            <p class="hint">每次 AI 规划自动化时都会自动注入并严格遵守这些规则，避免误关灯、只读属性写入、枚举踩坑与双边死循环。</p>
-            <details style="margin-top:8px">
-              <summary class="btn" style="display:inline-block;cursor:pointer">查看全部 12 条规范</summary>
+            <div class="card-head">
+              <h2>自动化的运行情况</h2>
+              <span class="hint" id="evo-log-window"></span>
+            </div>
+            <div id="runtime-list" class="list-stack"></div>
+          </div>
+
+          <!-- 设备情况 -->
+          <div class="card">
+            <div class="card-head">
+              <h2>设备情况</h2>
+              <button class="btn ghost" onclick="loadDevicesHealth()">刷新</button>
+            </div>
+            <div id="facts-list" class="list-stack"></div>
+          </div>
+
+          <!-- 家庭偏好：用户能自助的部分，保留但改文案 -->
+          <div class="card">
+            <div class="card-head">
+              <h2>我家的规矩（AI 会照着做）</h2>
+            </div>
+            <p class="hint" style="margin:0 0 12px">
+              写一些你家的习惯，AI 以后建自动化会避开这些。比如「夜里 11 点后客厅别自动关灯」。
+              不写也完全没影响 —— 系统还会自己从你的操作里学（比如你删掉某类规则，它就知道你不喜欢那种）。
+            </p>
+            <div class="inline-group" style="margin-bottom:12px">
+              <button class="btn" onclick="runLearning()">让 AI 现在学一下</button>
+              <span class="hint">它会看你最近删掉/停用了哪些 AI 建的规则</span>
+            </div>
+            <div class="inline-group" style="margin-bottom:10px">
+              <input id="rule-title" type="text" placeholder="一句话标题，如「夜间不自动关灯」" />
+              <input id="rule-content" type="text" placeholder="具体说明，如「23:00-07:00 客厅灯不要自动关」" />
+              <button id="btn-add-rule" class="btn">添加</button>
+            </div>
+            <div id="rules-list" class="list-stack"></div>
+          </div>
+
+          <!-- 技术细节：折叠起来，给好奇的人看 -->
+          <div class="card">
+            <details>
+              <summary style="cursor:pointer;font-weight:600">技术细节（一般不用看）</summary>
+              <p class="hint" style="margin:10px 0">
+                下面是 AI 每次规划自动化时都会遵守的内部规则，以及网关侧的原始判定依据。
+                看不看都不影响使用。
+              </p>
               <pre id="mandatory-rules-box" class="json-box" style="white-space:pre-wrap;max-height:360px"></pre>
             </details>
           </div>

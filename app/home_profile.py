@@ -216,20 +216,48 @@ def build_home_profile(
 
 
 def find_device(profile: dict[str, Any], did_or_name: str) -> dict[str, Any] | None:
+    """按 did 或名字找设备（分层解析，精确优先）。
+
+    分层顺序：did 全等 → 名称全等 → 「房间·名称」全等 → 前缀 → 子串。
+    子串层若命中多台，**宁可返回 None 也不猜** —— 真实踩过的坑：
+    「客厅灯」同时命中「客厅灯」和「客厅灯开关」，返回第一台就答反了。
+    调用方拿到 None 时会提示用户说清楚，比默默读错设备安全得多。
+    """
     ref = str(did_or_name or "").strip()
     if not ref:
         return None
     devs = profile.get("devices") or []
+
     for d in devs:
         if str(d.get("did")) == ref:
             return d
     for d in devs:
-        if d.get("name") == ref:
+        if str(d.get("name") or "") == ref:
             return d
     for d in devs:
-        if ref in str(d.get("name") or ""):
+        room = str(d.get("room_name") or "")
+        if room and f"{room}·{d.get('name')}" == ref:
             return d
+    for d in devs:
+        if str(d.get("name") or "").startswith(ref):
+            return d
+
+    hits = [d for d in devs if ref in str(d.get("name") or "")]
+    if len(hits) == 1:
+        return hits[0]
+    if len(hits) > 1:
+        # 歧义：不猜。调用方应把候选反问给用户。
+        return None
     return None
+
+
+def find_device_candidates(profile: dict[str, Any], did_or_name: str) -> list[dict[str, Any]]:
+    """列出所有可能的匹配，用于「你说的是哪一个？」的澄清。"""
+    ref = str(did_or_name or "").strip()
+    if not ref:
+        return []
+    devs = profile.get("devices") or []
+    return [d for d in devs if ref in str(d.get("name") or "") or str(d.get("did")) == ref]
 
 
 def compact_prompt_context(profile: dict[str, Any], *, max_devices: int = 80) -> str:

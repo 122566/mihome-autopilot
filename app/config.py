@@ -60,6 +60,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "write_min_interval_sec": 1.0,
         "allow_unmanaged_write": False,
     },
+    # 数据保留策略。备份是回滚的唯一依据，所以**永远保留每个目标的最新 N 份**，
+    # 只清「又老又超量」的那部分。
+    "retention": {
+        "backup_keep_per_target": 20,
+        "backup_keep_days": 90,
+        "chat_keep_days": 30,
+        "audit_keep_days": 90,
+    },
 }
 
 
@@ -95,7 +103,34 @@ def load() -> dict[str, Any]:
         return _merge(DEFAULT_CONFIG, raw)
 
 
-def save(patch: dict[str, Any]) -> dict[str, Any]:
+# 允许通过 API 修改的键。安全类开关不在其中 ——
+# `cloud.allow_unmanaged_write` 一旦被放开，云端「只动托管场景」的护栏就整体失效，
+# 所以它只能改配置文件，不能经由 HTTP 打开。
+_API_WRITABLE = {"managed_prefix", "ai", "gateway", "bridge", "evolution", "retention"}
+_API_FORBIDDEN = {"cloud"}   # 整段禁止经 API 写
+
+
+def save(patch: dict[str, Any], *, from_api: bool = False) -> dict[str, Any]:
+    if from_api and isinstance(patch, dict):
+        blocked = [k for k in patch if k in _API_FORBIDDEN]
+        if blocked:
+            raise ValueError(
+                "这些设置不允许通过页面/接口修改（涉及安全护栏）：" + "、".join(blocked)
+                + "。需要的话请直接编辑 data/config.json。"
+            )
+        patch = {k: v for k, v in patch.items() if k in _API_WRITABLE}
+    ai_patch = patch.get("ai") if isinstance(patch, dict) else None
+    if isinstance(ai_patch, dict):
+        url = str(ai_patch.get("base_url") or "").strip()
+        if url and not (url.startswith("http://") or url.startswith("https://")):
+            raise ValueError(
+                f"AI 接口地址必须以 http:// 或 https:// 开头，你填的是「{url}」。"
+                "通常应该是 https://api.openai.com/v1 这种格式。"
+            )
+        model = str(ai_patch.get("model") or "").strip()
+        if model and " " in model:
+            raise ValueError(f"模型名称不能带空格：「{model}」")
+
     with _LOCK:
         ensure_dirs()
         cur = load()

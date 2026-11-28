@@ -32,8 +32,10 @@ RUN chmod +x /usr/local/bin/entrypoint.sh
 
 EXPOSE 8788
 
+# 健康检查跟着端口走，否则改了 AUTOPILOT_PORT 容器永远是 unhealthy
 HEALTHCHECK --interval=60s --timeout=5s --start-period=15s --retries=3 \
-  CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8788/healthz', timeout=4).status==200 else 1)"
+  CMD python -c "import os,urllib.request,sys; p=os.environ.get('AUTOPILOT_PORT') or '8788'; sys.exit(0 if urllib.request.urlopen(f'http://127.0.0.1:{p}/healthz', timeout=4).status==200 else 1)"
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8788", "--log-level", "info"]
+# 端口可配：AUTOPILOT_PORT（默认 8788）
+CMD ["sh", "-c", "exec uvicorn app.main:app --host 0.0.0.0 --port \"${AUTOPILOT_PORT:-8788}\" --log-level info"]

@@ -24,7 +24,7 @@ const PAGE_META = {
   studio: ["新建自动化", "通过 AI 自然语言或可视化自由编排创建任意规模联动"],
   devices: ["设备与网关", "米家登录、中枢连接、家庭扫描与设备歧义校准"],
   variables: ["中枢变量", "查看中枢网关全局/局部变量值及自动化读写引用"],
-  evolution: ["进化中心", "L1 设备健康度 · L2 误关优化提案 · L3 规则与必学规范"],
+  evolution: ["健康检查", "看看自动化跑得怎么样、哪些设备掉线、有什么需要你处理"],
   settings: ["系统设置", "AI 协议与模型拉取、托管前缀隔离、桥接策略与备份"],
 };
 
@@ -33,11 +33,58 @@ function toast(msg, type = "info") {
   el.textContent = msg;
   el.className = `toast ${type}`;
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add("hidden"), type === "error" ? 5500 : 3500);
+  if (type === "error") {
+    // 错误**不自动消失**：5 秒不够看清，也不够拍照发给别人求助。
+    // 用户自己关。改之前实测「设置填错 Key」弹一整段英文 5.5 秒就没了。
+    el.title = "点击关闭";
+    el.onclick = () => el.classList.add("hidden");
+    el.classList.add("sticky");
+    return;
+  }
+  toastTimer = setTimeout(() => el.classList.add("hidden"), 3000);
+}
+
+// ---------------------------------------------------------------- 访问口令
+// 设了 AUTOPILOT_TOKEN 时所有 /api 都要求凭证。早期 api() 从不带凭证，
+// 于是「按文档设了口令防局域网乱改」的结果是整个控制台 401 白屏 —— 防住了自己。
+const TOKEN_KEY = "ap_token";
+function accessToken() {
+  const fromUrl = new URLSearchParams(location.search).get("k");
+  if (fromUrl) {
+    localStorage.setItem(TOKEN_KEY, fromUrl);
+    // 从地址栏抹掉，别留在历史记录/截图里
+    const u = new URL(location.href);
+    u.searchParams.delete("k");
+    history.replaceState(null, "", u.pathname + u.search + u.hash);
+    return fromUrl;
+  }
+  return localStorage.getItem(TOKEN_KEY) || "";
+}
+function authHeaders(extra) {
+  const t = accessToken();
+  const h = { "Content-Type": "application/json", ...(extra || {}) };
+  if (t) h["Authorization"] = "Bearer " + t;
+  return h;
+}
+let _askTokenShown = false;
+function askToken() {
+  if (_askTokenShown) return;
+  _askTokenShown = true;
+  const t = window.prompt(
+    "这台服务设置了访问口令。\n请输入口令（在 docker-compose.yml 或 .env 里的 AUTOPILOT_TOKEN）："
+  );
+  if (t && t.trim()) {
+    localStorage.setItem(TOKEN_KEY, t.trim());
+    location.reload();
+  }
 }
 
 async function api(url, opts = {}) {
-  const res = await fetch(url, { headers: { "Content-Type": "application/json" }, ...opts });
+  const res = await fetch(url, { ...opts, headers: authHeaders(opts.headers) });
+  if (res.status === 401) {
+    askToken();
+    throw new Error("需要访问口令才能操作");
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || data.error || `HTTP ${res.status}`);
   return data;
@@ -45,6 +92,11 @@ async function api(url, opts = {}) {
 
 // 主题
 const themeSel = $("#theme-select");
+// 支持 ?theme=dark 强制指定（方便排错/截图/分享），否则用用户上次的选择
+const _urlTheme = new URLSearchParams(location.search).get("theme");
+if (_urlTheme && ["auto", "light", "dark"].includes(_urlTheme)) {
+  localStorage.setItem("ap_theme", _urlTheme);
+}
 themeSel.value = localStorage.getItem("ap_theme") || "auto";
 document.documentElement.setAttribute("data-theme", themeSel.value);
 themeSel.addEventListener("change", () => {
@@ -103,7 +155,7 @@ async function refreshStatus() {
 
     const cBanner = $("#cloud-login-state");
     if (st.logged_in) {
-      cBanner.textContent = `✅ 已登录米家账号（ID: ${st.user_id}）`;
+      cBanner.innerHTML = `${icon("check")}已登录米家账号（ID: ${esc(st.user_id)}）`;
       cBanner.className = "state-banner ok";
       $("#btn-qr").textContent = "重新扫码";
       $("#btn-qr").className = "btn";
@@ -120,7 +172,7 @@ async function refreshStatus() {
 
     const gBanner = $("#gw-conn-state");
     if (st.gateway.connected) {
-      gBanner.textContent = `✅ 已连接中枢网关 ${st.gateway.host}:${st.gateway.port}（DID: ${st.gateway.hub_did || "-"}）`;
+      gBanner.innerHTML = `${icon("check")}已连接中枢网关 ${esc(st.gateway.host)}:${esc(st.gateway.port)}（DID: ${esc(st.gateway.hub_did || "-")}）`;
       gBanner.className = "state-banner ok";
       $("#btn-connect-gw").textContent = "重新连接";
       $("#btn-connect-gw").className = "btn";
@@ -139,8 +191,19 @@ async function refreshStatus() {
 async function loadProfile() {
   const p = await api("/api/home/profile");
   currentProfile = p.scanned ? p : null;
+  // 设备变了，可视化编排的能力目录得重新拉
+  builderCatalog = null;
   renderDevicesTable();
-  refreshBuilderDeviceSelects();
+  // 设备列表变了，可视化编排里的下拉要跟着刷新（目录变了，整行重绘更稳）
+  if (typeof builderCatalog !== "undefined" && builderCatalog) {
+    try {
+      loadBuilderCatalog(true).then(() => {
+        $$("#b-triggers .builder-row").forEach((r) => paintTriggerRow(r));
+        $$("#b-conditions .builder-row").forEach((r) => paintConditionRow(r));
+        $$("#b-actions .builder-row").forEach((r) => paintActionRow(r));
+      });
+    } catch (_) {}
+  }
   renderDashboard();
 }
 
@@ -157,7 +220,7 @@ function renderDevicesTable() {
     calBanner.innerHTML = `<div class="alert-banner" style="margin-bottom:0"><span>发现 <strong>${qs.length}</strong> 台设备可做用途校准（不校准也能创建自动化）</span><button class="btn" onclick="$('#cal-detail-list').classList.toggle('hidden')">展开/收起</button></div>
       <div id="cal-detail-list" class="list-stack hidden" style="margin-top:8px">${qs.map((q) => `
         <div class="item-row">
-          <div><strong>${q.room_name} · ${q.device_name}</strong><div class="hint">${q.question}</div></div>
+          <div><strong>${esc(q.room_name)} · ${esc(q.device_name)}</strong><div class="hint">${esc(q.question)}</div></div>
           <div class="actions">${q.options.map((o) => `<button class="btn" onclick="submitCal('${q.did}','${q.field}','${o.value}')">${o.label}</button>`).join("")}</div>
         </div>`).join("")}</div>`;
   } else {
@@ -183,9 +246,9 @@ function renderDevicesTable() {
       <tbody>
         ${devs.map((d) => `
           <tr>
-            <td><strong>${d.name}</strong><div class="muted" style="font-size:11px">${d.model || d.did}</div></td>
-            <td>${d.room_name}</td>
-            <td><span class="pill">${d.role}</span></td>
+            <td><strong>${esc(d.name)}</strong><div class="muted" style="font-size:11px">${esc(d.model || d.did)}</div></td>
+            <td>${esc(d.room_name)}</td>
+            <td><span class="pill">${esc(roleZh(d.role))}</span></td>
             <td>${d.in_gateway && d.in_cloud ? "中枢 + 云端" : (d.in_gateway ? "中枢本地" : "仅云端")}</td>
             <td><span class="pill ${d.online ? "ok" : "muted"}">${d.online ? "在线" : "离线"}</span></td>
           </tr>`).join("")}
@@ -267,14 +330,29 @@ $$("#studio-mode-group .seg").forEach((btn) => {
     const isAi = btn.dataset.mode === "ai";
     $("#studio-ai-pane").classList.toggle("hidden", !isAi);
     $("#studio-builder-pane").classList.toggle("hidden", isAi);
+    if (!isAi) {
+      // 切到可视化编排：先拿到设备能力目录，再重绘已有行
+      loadBuilderCatalog().then(() => {
+        $$("#b-triggers .builder-row").forEach(paintTriggerRow);
+        $$("#b-conditions .builder-row").forEach(paintConditionRow);
+        $$("#b-actions .builder-row").forEach(paintActionRow);
+      });
+    }
   });
 });
 
+const PLACEMENT_HINTS = {
+  auto: "系统会根据设备接在哪一侧，自动选最快最稳的方式。不懂就别改。",
+  gateway_only: "全部在中枢网关本地跑，断网也能用。但小爱播报、手机通知这类必须联网的动作会做不到 —— 真做不到时会拦住并告诉你。",
+  mihome_only: "全部走米家云端。能用手机定位和小爱播报，但比本地慢，而且米家云端对触发频率有限制。",
+};
 $$("#placement-group .seg").forEach((btn) => {
   btn.addEventListener("click", () => {
     $$("#placement-group .seg").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     selectedPlacement = btn.dataset.val;
+    const h = $("#placement-hint");
+    if (h) h.textContent = PLACEMENT_HINTS[selectedPlacement] || "";
   });
 });
 
@@ -284,13 +362,13 @@ function deviceOptionsHtml(filterFn) {
   if (!currentProfile) return `<option value="">-- 请先扫描设备 --</option>`;
   const devs = (currentProfile.devices || []).filter(filterFn || (() => true));
   const list = devs.length ? devs : (currentProfile.devices || []);
-  return list.map((d) => `<option value="${d.did}">${d.room_name} · ${d.name} (${d.role})</option>`).join("");
+  return list.map((d) => `<option value="${esc(d.did)}">${esc(d.room_name)} · ${esc(d.name)} (${esc(d.role)})</option>`).join("");
 }
 
 function globalVarOptionsHtml() {
   const gvars = varsCache.filter((v) => v.is_global);
   if (!gvars.length) return `<option value="">-- 暂无全局变量 --</option>`;
-  return gvars.map((v) => `<option value="${v.id}" data-name="${v.name}">${v.name} (${v.id})</option>`).join("");
+  return gvars.map((v) => `<option value="${esc(v.id)}" data-name="${esc(v.name)}">${esc(v.name)} (${esc(v.id)})</option>`).join("");
 }
 
 function parseVal(raw) {
@@ -301,166 +379,387 @@ function parseVal(raw) {
   return s;
 }
 
-window.addTriggerRow = () => {
-  const row = document.createElement("div");
-  row.className = "builder-row";
-  row.innerHTML = `
-    <div class="builder-fields">
-      <select class="b-kind" onchange="renderRowFields(this)">
-        <option value="device_prop">设备属性变化</option>
-        <option value="schedule">定时</option>
-        <option value="var_change">中枢变量变化</option>
-        <option value="geofence">手机围栏(云端)</option>
-      </select>
-      <div class="builder-fields b-sub" style="flex:4"></div>
-    </div>
-    <button class="btn danger" onclick="this.closest('.builder-row').remove()">✕</button>`;
-  $("#b-triggers").appendChild(row);
-  renderRowFields(row.querySelector(".b-kind"), "trigger");
-};
+// ================================================================ 可视化自由编排（新版）
+// 设计原则：普通人只知道「哪台设备」和「要它干什么」，不知道 siid/piid。
+// 所以这里先拉 /api/builder/catalog 拿到「可触发设备」「可执行设备」两个清单，
+// 每个设备都已经带好了人类语言的动作与状态（后端 capabilities.py 推导），
+// 前端只负责「选设备 → 选动作 → 选值」。
+let builderCatalog = null;
 
-window.addConditionRow = () => {
-  const row = document.createElement("div");
-  row.className = "builder-row";
-  row.innerHTML = `
-    <div class="builder-fields">
-      <select class="b-kind" onchange="renderRowFields(this)">
-        <option value="device_prop">设备当前属性</option>
-        <option value="var">中枢变量判断</option>
-        <option value="time_range">时间段限制</option>
-      </select>
-      <div class="builder-fields b-sub" style="flex:4"></div>
-    </div>
-    <button class="btn danger" onclick="this.closest('.builder-row').remove()">✕</button>`;
-  $("#b-conditions").appendChild(row);
-  renderRowFields(row.querySelector(".b-kind"), "condition");
-};
-
-window.addActionRow = () => {
-  const row = document.createElement("div");
-  row.className = "builder-row";
-  row.innerHTML = `
-    <div class="builder-fields">
-      <select class="b-kind" onchange="renderRowFields(this)">
-        <option value="device_prop">控制设备</option>
-        <option value="var_set">设置中枢变量</option>
-        <option value="speaker_tts">小爱音箱播报(云端)</option>
-        <option value="cloud_push">米家 App 推送(云端)</option>
-      </select>
-      <div class="builder-fields b-sub" style="flex:4"></div>
-    </div>
-    <button class="btn danger" onclick="this.closest('.builder-row').remove()">✕</button>`;
-  $("#b-actions").appendChild(row);
-  renderRowFields(row.querySelector(".b-kind"), "action");
-};
-
-window.renderRowFields = (selEl, groupHint) => {
-  const row = selEl.closest(".builder-row");
-  const sub = row.querySelector(".b-sub");
-  const kind = selEl.value;
-  const isTrig = row.parentElement.id === "b-triggers" || groupHint === "trigger";
-  const isCond = row.parentElement.id === "b-conditions" || groupHint === "condition";
-
-  if (kind === "device_prop" && isTrig) {
-    sub.innerHTML = `
-      <select class="f-did dev-sel">${deviceOptionsHtml()}</select>
-      <select class="f-op" style="max-width:70px"><option value="=">=</option><option value=">">&gt;</option><option value="<">&lt;</option><option value=">=">&gt;=</option><option value="<=">&lt;=</option></select>
-      <input class="f-val" type="text" value="true" placeholder="值 (true/false/数字)" />
-      <input class="f-last" type="number" value="0" placeholder="持续秒数" title="持续保持秒数（0表示立即）" />`;
-  } else if (kind === "schedule") {
-    sub.innerHTML = `<input class="f-time" type="text" value="08:00" placeholder="HH:MM" />`;
-  } else if (kind === "var_change") {
-    sub.innerHTML = `<select class="f-vid var-sel">${globalVarOptionsHtml()}</select>`;
-  } else if (kind === "geofence") {
-    sub.innerHTML = `<select class="f-mode"><option value="away">手机离开家</option><option value="home">手机回到家</option></select>`;
-  } else if (kind === "device_prop" && isCond) {
-    sub.innerHTML = `
-      <select class="f-did dev-sel">${deviceOptionsHtml()}</select>
-      <select class="f-op" style="max-width:70px"><option value="=">=</option><option value="<=">&lt;=</option><option value=">=">&gt;=</option></select>
-      <input class="f-val" type="text" value="50" placeholder="值" />`;
-  } else if (kind === "var") {
-    sub.innerHTML = `
-      <select class="f-vid var-sel">${globalVarOptionsHtml()}</select>
-      <select class="f-op" style="max-width:70px"><option value="=">=</option><option value="!=">!=</option><option value=">">&gt;</option></select>
-      <input class="f-val" type="text" value="1" placeholder="值" />`;
-  } else if (kind === "time_range") {
-    sub.innerHTML = `<input class="f-start" type="text" value="18:00" placeholder="开始 HH:MM" /><input class="f-end" type="text" value="23:30" placeholder="结束 HH:MM" />`;
-  } else if (kind === "device_prop") {
-    sub.innerHTML = `
-      <select class="f-did dev-sel">${deviceOptionsHtml()}</select>
-      <input class="f-val" type="text" value="true" placeholder="目标值 (true/false/数字)" />
-      <input class="f-delay" type="number" value="0" placeholder="延时秒" />`;
-  } else if (kind === "var_set") {
-    sub.innerHTML = `
-      <select class="f-vid var-sel">${globalVarOptionsHtml()}</select>
-      <input class="f-val" type="text" value="1" placeholder="写入值" />`;
-  } else if (kind === "speaker_tts") {
-    sub.innerHTML = `
-      <select class="f-did dev-sel">${deviceOptionsHtml((d) => d.role === "speaker")}</select>
-      <input class="f-text" type="text" value="请注意，状态已触发" placeholder="播报文本" />`;
-  } else if (kind === "cloud_push") {
-    sub.innerHTML = `<input class="f-text" type="text" value="自动化提醒" placeholder="通知文本" />`;
+async function loadBuilderCatalog(force) {
+  if (builderCatalog && !force) return builderCatalog;
+  const hint = $("#builder-hint");
+  const hintText = $("#builder-hint-text");
+  try {
+    const cat = await api("/api/builder/catalog");
+    if (!cat.ready) {
+      builderCatalog = null;
+      if (hint) { hint.classList.remove("hidden"); hintText.textContent = cat.message || "设备目录未就绪"; }
+      return null;
+    }
+    builderCatalog = cat;
+    if (hint) hint.classList.add("hidden");
+    return cat;
+  } catch (e) {
+    builderCatalog = null;
+    if (hint) { hint.classList.remove("hidden"); hintText.textContent = "加载设备目录失败：" + e.message; }
+    return null;
   }
-};
-
-function refreshBuilderDeviceSelects() {
-  $$("#page-studio .dev-sel").forEach((sel) => {
-    const prev = sel.value;
-    sel.innerHTML = deviceOptionsHtml();
-    if (prev) sel.value = prev;
-  });
 }
 
+/* 设备下拉：按房间分组 */
+function devOptions(list, placeholder) {
+  if (!list || !list.length) return `<option value="">（没有可用设备）</option>`;
+  const byRoom = {};
+  for (const d of list) {
+    const r = d.room || "未分配房间";
+    (byRoom[r] = byRoom[r] || []).push(d);
+  }
+  let html = `<option value="">${placeholder || "选择设备…"}</option>`;
+  for (const room of Object.keys(byRoom).sort()) {
+    html += `<optgroup label="${esc(room)}">`;
+    for (const d of byRoom[room]) {
+      const flag = d.unreported ? "（不上报）" : (d.online ? "" : "（离线）");
+      html += `<option value="${esc(d.did)}">${esc(d.name)}${flag}</option>`;
+    }
+    html += `</optgroup>`;
+  }
+  return html;
+}
+
+function findDev(did, list) {
+  return (list || []).find((d) => String(d.did) === String(did)) || null;
+}
+
+/* 值输入控件：按动作/状态的 kind 渲染，不再让人手填属性号 */
+function valueControl(kind, options, valueMap, opts) {
+  const o = opts || {};
+  // 固定值动作（如窗帘「完全打开」=100）：没有可填的东西，直接只读展示。
+  // 早期不给这条分支的话，会渲染成默认 0 的数字框 → 用户选「完全打开」实际下发 0（窗帘全关）。
+  if (o.fixedValue !== undefined && o.fixedValue !== null) {
+    return `<span class="f-fixed hint" data-fixed="${esc(String(o.fixedValue))}"
+      style="padding:5px 9px;border:1px dashed var(--border);border-radius:7px">${esc(String(o.fixedValue))}（固定）</span>`;
+  }
+  if (kind === "bool") {
+    let a = "打开", b = "关闭";
+    if (valueMap && (valueMap["true"] || valueMap[true])) {
+      a = valueMap["true"] || valueMap[true];
+      b = valueMap["false"] || valueMap[false];
+    }
+    return `<select class="f-value" style="max-width:150px">
+      <option value="true">${esc(a)}</option><option value="false">${esc(b)}</option></select>`;
+  }
+  if (kind === "enum" && options && options.length) {
+    return `<select class="f-value" style="max-width:220px">${options
+      .map((x) => `<option value="${esc(x.value)}">${esc(x.label)}</option>`).join("")}</select>`;
+  }
+  if (kind === "text") {
+    return `<input class="f-value f-text" type="text" placeholder="要说的话" style="min-width:200px" />`;
+  }
+  // number
+  if (o.operator) {
+    return `<select class="f-op" style="max-width:64px"><option value="=">=</option><option value="<">&lt;</option><option value=">">&gt;</option><option value="<=">&lt;=</option><option value=">=">&gt;=</option></select>
+      <input class="f-value" type="number" value="${o.defaultVal ?? 0}" style="max-width:96px" />`;
+  }
+  return `<input class="f-value" type="number" value="${o.defaultVal ?? 0}" placeholder="数值" style="max-width:110px" />`;
+}
+
+/* 一行「触发」 */
+function buildTriggerRow() {
+  const row = document.createElement("div");
+  row.className = "builder-row";
+  row.innerHTML = `
+    <div class="builder-fields">
+      <select class="b-ttype" style="max-width:170px">
+        <option value="device">设备状态变化</option>
+        <option value="schedule">每天定时</option>
+        <option value="var_change">中枢变量变化</option>
+        <option value="geofence">手机离开/回家</option>
+      </select>
+      <div class="builder-fields b-sub" style="flex:1"></div>
+    </div>
+    <button class="btn ghost b-del" title="删除这行"><svg class="ic" viewBox="0 0 24 24"><use href="#i-x"/></svg></button>`;
+  row.querySelector(".b-del").addEventListener("click", () => row.remove());
+  const sel = row.querySelector(".b-ttype");
+  sel.addEventListener("change", () => paintTriggerRow(row));
+  $("#b-triggers").appendChild(row);
+  paintTriggerRow(row);
+}
+
+function paintTriggerRow(row) {
+  const cat = builderCatalog;
+  const sub = row.querySelector(".b-sub");
+  const t = row.querySelector(".b-ttype").value;
+  if (!cat) { sub.innerHTML = `<span class="hint">设备目录未加载</span>`; return; }
+
+  if (t === "schedule") {
+    sub.innerHTML = `<span class="hint">每天</span>
+      <input class="f-time" type="time" value="08:00" style="max-width:120px" />
+      <span class="hint">触发</span>`;
+    return;
+  }
+  if (t === "var_change") {
+    sub.innerHTML = `<select class="f-vid" style="min-width:200px">${globalVarOptionsHtml()}</select>
+      <span class="hint">的值发生变化</span>`;
+    return;
+  }
+  if (t === "geofence") {
+    sub.innerHTML = `<select class="f-mode" style="max-width:170px">
+      <option value="away">手机离开家</option><option value="home">手机回到家</option></select>`;
+    return;
+  }
+  // 设备
+  sub.innerHTML = `
+    <select class="f-did" style="min-width:180px">${devOptions(cat.trigger_devices, "选择设备…")}</select>
+    <select class="f-cap" style="min-width:150px"><option value="">选择看什么…</option></select>
+    <select class="f-cmp" style="max-width:64px"><option value="=">变成</option><option value="!=">不是</option></select>
+    <span class="f-valwrap"></span>
+    <span class="hint">并持续</span>
+    <input class="f-last" type="number" min="0" value="0" style="max-width:80px" title="保持多少秒才算数，0 表示立即" />
+    <span class="hint">秒</span>`;
+
+  const didSel = sub.querySelector(".f-did");
+  const capSel = sub.querySelector(".f-cap");
+  const valWrap = sub.querySelector(".f-valwrap");
+  const cmpSel = sub.querySelector(".f-cmp");
+
+  const paintCaps = () => {
+    const d = findDev(didSel.value, cat.trigger_devices);
+    capSel.innerHTML = d
+      ? d.triggers.map((x, i) => `<option value="${i}">${esc(x.label)}</option>`).join("")
+      : `<option value="">选择看什么…</option>`;
+    paintVal();
+  };
+  const paintVal = () => {
+    const d = findDev(didSel.value, cat.trigger_devices);
+    const cap = d && d.triggers[Number(capSel.value || 0)];
+    if (!cap) { valWrap.innerHTML = ""; return; }
+    const isNum = cap.kind === "number";
+    const isEnum = cap.kind === "enum";
+    cmpSel.style.display = (isNum || isEnum) ? "none" : "";
+    valWrap.innerHTML = valueControl(cap.kind, cap.options, cap.value_map, {});
+  };
+  didSel.addEventListener("change", paintCaps);
+  capSel.addEventListener("change", paintVal);
+  paintCaps();
+}
+
+/* 一行「附加条件」 */
+function buildConditionRow() {
+  const row = document.createElement("div");
+  row.className = "builder-row";
+  row.innerHTML = `
+    <div class="builder-fields">
+      <select class="b-ctype" style="max-width:170px">
+        <option value="device">设备当前状态</option>
+        <option value="time_range">只在某个时间段内</option>
+        <option value="var">中枢变量满足</option>
+      </select>
+      <div class="builder-fields b-sub" style="flex:1"></div>
+    </div>
+    <button class="btn ghost b-del"><svg class="ic" viewBox="0 0 24 24"><use href="#i-x"/></svg></button>`;
+  row.querySelector(".b-del").addEventListener("click", () => row.remove());
+  const sel = row.querySelector(".b-ctype");
+  sel.addEventListener("change", () => paintConditionRow(row));
+  $("#b-conditions").appendChild(row);
+  paintConditionRow(row);
+}
+
+function paintConditionRow(row) {
+  const cat = builderCatalog;
+  const sub = row.querySelector(".b-sub");
+  const t = row.querySelector(".b-ctype").value;
+  if (!cat) { sub.innerHTML = `<span class="hint">设备目录未加载</span>`; return; }
+
+  if (t === "time_range") {
+    sub.innerHTML = `<span class="hint">从</span><input class="f-start" type="time" value="18:00" style="max-width:110px" />
+      <span class="hint">到</span><input class="f-end" type="time" value="23:30" style="max-width:110px" />`;
+    return;
+  }
+  if (t === "var") {
+    sub.innerHTML = `<select class="f-vid" style="min-width:200px">${globalVarOptionsHtml()}</select>
+      <select class="f-op" style="max-width:64px"><option value="=">=</option><option value="!=">!=</option></select>
+      <input class="f-value" type="text" style="max-width:110px" />`;
+    return;
+  }
+  sub.innerHTML = `
+    <select class="f-did" style="min-width:180px">${devOptions(cat.trigger_devices, "选择设备…")}</select>
+    <select class="f-cap" style="min-width:150px"></select>
+    <span class="f-valwrap"></span>`;
+  const didSel = sub.querySelector(".f-did");
+  const capSel = sub.querySelector(".f-cap");
+  const valWrap = sub.querySelector(".f-valwrap");
+  const paint = () => {
+    const d = findDev(didSel.value, cat.trigger_devices);
+    capSel.innerHTML = d ? d.triggers.map((x, i) => `<option value="${i}">${esc(x.label)}</option>`).join("") : "";
+    const cap = d && d.triggers[Number(capSel.value || 0)];
+    valWrap.innerHTML = cap ? valueControl(cap.kind, cap.options, cap.value_map, { operator: cap.kind === "number" }) : "";
+  };
+  didSel.addEventListener("change", paint);
+  capSel.addEventListener("change", paint);
+  paint();
+}
+
+/* 一行「执行动作」 */
+function buildActionRow() {
+  const row = document.createElement("div");
+  row.className = "builder-row";
+  row.innerHTML = `
+    <div class="builder-fields">
+      <select class="b-atype" style="max-width:170px">
+        <option value="device">控制设备</option>
+        <option value="speaker_tts">让小爱说话</option>
+        <option value="cloud_push">给手机发通知</option>
+        <option value="var_set">设置中枢变量</option>
+      </select>
+      <div class="builder-fields b-sub" style="flex:1"></div>
+    </div>
+    <button class="btn ghost b-del"><svg class="ic" viewBox="0 0 24 24"><use href="#i-x"/></svg></button>`;
+  row.querySelector(".b-del").addEventListener("click", () => row.remove());
+  const sel = row.querySelector(".b-atype");
+  sel.addEventListener("change", () => paintActionRow(row));
+  $("#b-actions").appendChild(row);
+  paintActionRow(row);
+}
+
+function paintActionRow(row) {
+  const cat = builderCatalog;
+  const sub = row.querySelector(".b-sub");
+  const t = row.querySelector(".b-atype").value;
+  if (!cat) { sub.innerHTML = `<span class="hint">设备目录未加载</span>`; return; }
+
+  if (t === "speaker_tts") {
+    sub.innerHTML = `<select class="f-did" style="min-width:170px">${devOptions(cat.action_devices.filter(d => d.role === "speaker"), "选择音箱…")}</select>
+      <span class="hint">说：</span><input class="f-text" type="text" placeholder="例如：该关灯啦" style="min-width:220px" />`;
+    return;
+  }
+  if (t === "cloud_push") {
+    sub.innerHTML = `<span class="hint">通知内容：</span><input class="f-text" type="text" placeholder="例如：书房无人，已关灯" style="min-width:240px" />`;
+    return;
+  }
+  if (t === "var_set") {
+    sub.innerHTML = `<select class="f-vid" style="min-width:200px">${globalVarOptionsHtml()}</select>
+      <span class="hint">设为</span><input class="f-value" type="text" style="max-width:120px" />`;
+    return;
+  }
+  sub.innerHTML = `
+    <select class="f-did" style="min-width:180px">${devOptions(cat.action_devices, "选择设备…")}</select>
+    <select class="f-cap" style="min-width:150px"></select>
+    <span class="f-valwrap"></span>
+    <span class="hint">延时</span>
+    <input class="f-delay" type="number" min="0" value="0" style="max-width:80px" />
+    <span class="hint">秒</span>`;
+  const didSel = sub.querySelector(".f-did");
+  const capSel = sub.querySelector(".f-cap");
+  const valWrap = sub.querySelector(".f-valwrap");
+  const paint = () => {
+    const d = findDev(didSel.value, cat.action_devices);
+    capSel.innerHTML = d ? d.actions.map((x, i) => `<option value="${i}">${esc(x.label)}</option>`).join("") : "";
+    const cap = d && d.actions[Number(capSel.value || 0)];
+    valWrap.innerHTML = cap
+      ? valueControl(cap.kind, cap.options, cap.value_map, { fixedValue: cap.fixed_value })
+      : "";
+  };
+  didSel.addEventListener("change", paint);
+  capSel.addEventListener("change", paint);
+  paint();
+}
+
+window.addTriggerRow = buildTriggerRow;
+window.addConditionRow = buildConditionRow;
+window.addActionRow = buildActionRow;
+
+/* 从新表单收集 spec */
 function collectBuilderSpec() {
+  const cat = builderCatalog;
   const name = $("#b-name").value.trim() || "自定义智能联动";
-  const triggers = $$("#b-triggers .builder-row").map((r) => {
-    const kind = r.querySelector(".b-kind").value;
-    if (kind === "schedule") return { kind, time_hhmm: r.querySelector(".f-time").value.trim() || "08:00" };
-    if (kind === "var_change") {
+  const triggers = [];
+  for (const r of $$("#b-triggers .builder-row")) {
+    const t = r.querySelector(".b-ttype").value;
+    if (t === "schedule") {
+      triggers.push({ kind: "schedule", time_hhmm: r.querySelector(".f-time").value || "08:00" });
+    } else if (t === "var_change") {
       const s = r.querySelector(".f-vid");
-      return { kind, scope: "global", id: s.value, name: s.options[s.selectedIndex]?.dataset.name || s.value };
+      triggers.push({ kind: "var_change", scope: "global", id: s.value, name: s.options[s.selectedIndex]?.dataset.name || s.value });
+    } else if (t === "geofence") {
+      triggers.push({ kind: "geofence", mode: r.querySelector(".f-mode").value });
+    } else {
+      const d = findDev(r.querySelector(".f-did").value, cat?.trigger_devices);
+      const cap = d && d.triggers[Number(r.querySelector(".f-cap").value || 0)];
+      if (!d || !cap) continue;
+      const raw = r.querySelector(".f-value")?.value ?? "";
+      const isBool = cap.kind === "bool";
+      triggers.push({
+        kind: "device_prop",
+        did: d.did, siid: cap.siid, piid: cap.piid,
+        operator: isBool ? "=" : (r.querySelector(".f-cmp")?.value || "="),
+        value: isBool ? raw === "true" : parseVal(raw),
+        last_sec: Number(r.querySelector(".f-last").value || 0),
+      });
     }
-    if (kind === "geofence") return { kind, mode: r.querySelector(".f-mode").value };
-    return {
-      kind: "device_prop",
-      did: r.querySelector(".f-did").value,
-      operator: r.querySelector(".f-op").value,
-      value: parseVal(r.querySelector(".f-val").value),
-      last_sec: Number(r.querySelector(".f-last").value || 0),
-    };
-  });
+  }
 
-  const conditions = $$("#b-conditions .builder-row").map((r) => {
-    const kind = r.querySelector(".b-kind").value;
-    if (kind === "time_range") return { kind, start_hhmm: r.querySelector(".f-start").value.trim(), end_hhmm: r.querySelector(".f-end").value.trim() };
-    if (kind === "var") {
+  const conditions = [];
+  for (const r of $$("#b-conditions .builder-row")) {
+    const t = r.querySelector(".b-ctype").value;
+    if (t === "time_range") {
+      conditions.push({ kind: "time_range", start_hhmm: r.querySelector(".f-start").value, end_hhmm: r.querySelector(".f-end").value });
+    } else if (t === "var") {
       const s = r.querySelector(".f-vid");
-      return { kind, scope: "global", id: s.value, name: s.options[s.selectedIndex]?.dataset.name || s.value, operator: r.querySelector(".f-op").value, value: parseVal(r.querySelector(".f-val").value) };
+      conditions.push({ kind: "var", scope: "global", id: s.value, name: s.options[s.selectedIndex]?.dataset.name || s.value,
+                        operator: r.querySelector(".f-op").value, value: parseVal(r.querySelector(".f-value").value) });
+    } else {
+      const d = findDev(r.querySelector(".f-did").value, cat?.trigger_devices);
+      const cap = d && d.triggers[Number(r.querySelector(".f-cap").value || 0)];
+      if (!d || !cap) continue;
+      const raw = r.querySelector(".f-value")?.value ?? "";
+      conditions.push({
+        kind: "device_prop", did: d.did, siid: cap.siid, piid: cap.piid,
+        operator: cap.kind === "bool" ? "=" : (r.querySelector(".f-op")?.value || "="),
+        value: cap.kind === "bool" ? raw === "true" : parseVal(raw),
+      });
     }
-    return { kind: "device_prop", did: r.querySelector(".f-did").value, operator: r.querySelector(".f-op").value, value: parseVal(r.querySelector(".f-val").value) };
-  });
+  }
 
-  const actions = $$("#b-actions .builder-row").map((r) => {
-    const kind = r.querySelector(".b-kind").value;
-    if (kind === "speaker_tts") return { kind, did: r.querySelector(".f-did").value, text: r.querySelector(".f-text").value.trim() };
-    if (kind === "cloud_push") return { kind, text: r.querySelector(".f-text").value.trim() };
-    if (kind === "var_set") {
+  const actions = [];
+  for (const r of $$("#b-actions .builder-row")) {
+    const t = r.querySelector(".b-atype").value;
+    if (t === "speaker_tts") {
+      actions.push({ kind: "speaker_tts", did: r.querySelector(".f-did").value, text: r.querySelector(".f-text").value.trim() || "提醒" });
+    } else if (t === "cloud_push") {
+      actions.push({ kind: "cloud_push", text: r.querySelector(".f-text").value.trim() || "自动化通知" });
+    } else if (t === "var_set") {
       const s = r.querySelector(".f-vid");
-      return { kind, scope: "global", id: s.value, name: s.options[s.selectedIndex]?.dataset.name || s.value, value: parseVal(r.querySelector(".f-val").value) };
+      actions.push({ kind: "var_set", scope: "global", id: s.value, name: s.options[s.selectedIndex]?.dataset.name || s.value,
+                     value: parseVal(r.querySelector(".f-value").value) });
+    } else {
+      const d = findDev(r.querySelector(".f-did").value, cat?.action_devices);
+      const cap = d && d.actions[Number(r.querySelector(".f-cap").value || 0)];
+      if (!d || !cap) continue;
+      const fixedEl = r.querySelector(".f-fixed");
+      const raw = fixedEl
+        ? fixedEl.dataset.fixed
+        : (r.querySelector(".f-value")?.value ?? "");
+      const val = fixedEl
+        ? parseVal(raw)
+        : (cap.kind === "bool" ? raw === "true" : parseVal(raw));
+      actions.push({
+        kind: "device_prop", did: d.did, siid: cap.siid, piid: cap.piid,
+        value: val,
+        delay_sec: Number(r.querySelector(".f-delay")?.value || 0),
+      });
     }
-    return { kind: "device_prop", did: r.querySelector(".f-did").value, value: parseVal(r.querySelector(".f-val").value), delay_sec: Number(r.querySelector(".f-delay").value || 0) };
-  });
+  }
 
   return {
     name,
     preferred_placement: selectedPlacement,
     trigger_logic: $("#b-trig-logic").value,
     condition_logic: $("#b-cond-logic").value,
-    triggers,
-    conditions,
-    actions,
+    triggers, conditions, actions,
   };
 }
+
 
 $("#btn-builder-compile").addEventListener("click", async () => {
   try {
@@ -541,8 +840,8 @@ function showPreview(plan, val) {
     <div class="detail-sec"><h4>执行动作</h4><div>${s.action || "-"}</div></div>
     ${varsHtml}
     ${reasonHtml}
-    ${val.ok ? "" : `<div class="state-banner" style="border-color:var(--danger);color:var(--danger)">❌ ${(val.errors || []).join("；")}</div>`}
-    ${(val.warnings || []).length ? `<div class="state-banner" style="border-color:var(--warn);color:var(--warn)">⚠️ ${(val.warnings || []).join("；")}</div>` : ""}
+    ${val.ok ? "" : `<div class="state-banner" style="border-color:var(--danger);color:var(--danger)">${icon("x")} ${(val.errors || []).join("；")}</div>`}
+    ${(val.warnings || []).length ? `<div class="state-banner" style="border-color:var(--warn);color:var(--warn)">${icon("sparkle")} ${(val.warnings || []).join("；")}</div>` : ""}
     <details style="margin-top:8px">
       <summary class="hint" style="cursor:pointer">查看底层生成结构（中枢节点 / 米家场景 / 桥梁）</summary>
       <pre class="json-box">${JSON.stringify({ gateway_graph: plan.gateway_graph, mihome_scene: plan.mihome_scene, bridge_binding: plan.bridge_binding }, null, 2)}</pre>
@@ -591,16 +890,16 @@ function renderOverviewTable() {
     for (const it of overviewCache.managed || []) {
       if (kw && !it.name.toLowerCase().includes(kw)) continue;
       rows.push(`<tr>
-        <td><strong>${it.name}</strong><div class="muted" style="font-size:11px">${(it.human_summary || {}).action || ""}</div></td>
-        <td><span class="pill ok">本工具托管</span> <span class="pill">${it.placement}</span></td>
+        <td><strong>${esc(it.name)}</strong><div class="muted" style="font-size:11px">${esc((it.human_summary || {}).action || "")}</div></td>
+        <td><span class="pill ok">本工具托管</span> <span class="pill">${esc(it.placement)}</span></td>
         <td><span class="pill ${it.enabled ? "ok" : "muted"}">${it.enabled ? "已启用" : "已停用"}</span></td>
         <td>
           <div class="actions" style="margin-top:0">
             ${it.gateway_gid ? `<button class="btn" onclick="openDetail('gateway','${it.gateway_gid}')">中枢详情</button>` : ""}
             ${it.mihome_scene_id ? `<button class="btn" onclick="openDetail('mihome','${it.mihome_scene_id}')">米家详情</button>` : ""}
-            <button class="btn" onclick="toggleAuto('${it.id}', ${!it.enabled})">${it.enabled ? "停用" : "启用"}</button>
-            <button class="btn" onclick="rollbackAuto('${it.id}')">回滚</button>
-            <button class="btn danger" onclick="deleteAuto('${it.id}')">删除</button>
+            <button class="btn" onclick="toggleAuto('${esc(String(it.id)).replace(/[^\w-]/g, "")}', ${!it.enabled})">${it.enabled ? "停用" : "启用"}</button>
+            <button class="btn" onclick="rollbackAuto('${esc(String(it.id)).replace(/[^\w-]/g, "")}')">回滚</button>
+            <button class="btn danger" onclick="deleteAuto('${esc(String(it.id)).replace(/[^\w-]/g, "")}')">删除</button>
           </div>
         </td>
       </tr>`);
@@ -610,7 +909,7 @@ function renderOverviewTable() {
     for (const g of overviewCache.gateway || []) {
       if (kw && !g.name.toLowerCase().includes(kw)) continue;
       rows.push(`<tr>
-        <td><strong>${g.name}</strong></td>
+        <td><strong>${esc(g.name)}</strong></td>
         <td><span class="pill">中枢极客版</span> ${g.is_managed ? '<span class="pill ok">托管</span>' : ""}</td>
         <td><span class="pill ${g.enable ? "ok" : "muted"}">${g.enable ? "已启用" : "已停用"}</span></td>
         <td><button class="btn" onclick="openDetail('gateway','${g.id}')">查看详情</button></td>
@@ -620,11 +919,18 @@ function renderOverviewTable() {
   if (autoFilter === "all" || autoFilter === "mihome") {
     for (const m of overviewCache.mihome || []) {
       if (kw && !m.name.toLowerCase().includes(kw)) continue;
+      // 米家的「场景」里混着碰碰贴(NFC)、手动场景、定时，它们不是自动化。
+      // 以前一律当自动化列出来，用户会以为系统凭空多出一堆他没建过的东西。
+      const cat = m.category || "automation";
+      const CAT_LABEL = { automation: "自动化", nfc: "碰碰贴(NFC)", manual: "手动场景", timer: "定时" };
+      const CAT_CLS = { automation: "", nfc: "warn", manual: "muted", timer: "" };
+      const catPill = `<span class="pill ${CAT_CLS[cat] || ""}">${CAT_LABEL[cat] || "场景"}</span>`;
+      const kindTxt = (m.trigger_kinds || []).join(" · ");
       rows.push(`<tr>
-        <td><strong>${m.name}</strong></td>
-        <td><span class="pill">米家云端</span> ${m.is_managed ? '<span class="pill ok">托管</span>' : ""}</td>
+        <td><strong>${esc(m.name)}</strong><div class="muted" style="font-size:11px">${esc(kindTxt)}</div></td>
+        <td><span class="pill">米家云端</span> ${catPill}${m.is_managed ? '<span class="pill ok">托管</span>' : ""}</td>
         <td><span class="pill ${m.enable ? "ok" : "muted"}">${m.enable ? "已启用" : "已停用"}</span></td>
-        <td><button class="btn" onclick="openDetail('mihome','${m.id}')">查看详情</button></td>
+        <td><button class="btn" onclick="openDetail('mihome','${esc(String(m.id)).replace(/[^\w-]/g, "")}')">查看详情</button></td>
       </tr>`);
     }
   }
@@ -638,7 +944,7 @@ window.openDetail = async (source, id) => {
   try {
     const d = await api(`/api/overview/automations/${source}/${id}`);
     $("#detail-title").textContent = `${d.name} (${source === "gateway" ? "中枢极客版" : "米家云端"})`;
-    const sec = (arr, label) => arr && arr.length ? `<div class="detail-sec"><h4>${label}</h4>${arr.map((x) => `<div>• ${x.summary || x.name}${x.detail ? "：" + x.detail : ""}</div>`).join("")}</div>` : "";
+    const sec = (arr, label) => arr && arr.length ? `<div class="detail-sec"><h4>${label}</h4>${arr.map((x) => `<div>• ${esc(x.summary || x.name)}${x.detail ? "：" + esc(x.detail) : ""}</div>`).join("")}</div>` : "";
     const vars = (d.used_vars || []).length ? `<div class="detail-sec"><h4>引用的中枢变量</h4><div>${d.used_vars.join("、")}</div></div>` : "";
     $("#detail-body").innerHTML = `
       <div class="actions" style="margin-top:0">
@@ -653,8 +959,37 @@ window.openDetail = async (source, id) => {
 window.closeDetail = () => $("#detail-modal").classList.add("hidden");
 
 window.toggleAuto = async (id, en) => { try { await api(`/api/automations/${id}/toggle`, { method: "POST", body: JSON.stringify({ enable: en }) }); toast("状态已更新", "ok"); await loadOverview(); } catch (e) { toast(e.message, "error"); } };
-window.rollbackAuto = async (id) => { try { await api(`/api/automations/${id}/rollback`, { method: "POST" }); toast("已回滚", "ok"); await loadOverview(); } catch (e) { toast(e.message, "error"); } };
-window.deleteAuto = async (id) => { try { await api(`/api/automations/${id}`, { method: "DELETE" }); toast("已删除", "ok"); await loadOverview(); } catch (e) { toast(e.message, "error"); } };
+window.rollbackAuto = async (id) => {
+  try {
+    const r = await api(`/api/automations/${id}/rollback`, { method: "POST" });
+    // 后端可能在「你改过这条」时跳过回滚并返回 ok:false + message，
+    // 这时不能报「已回滚」，否则用户以为成功了，其实他的改动被保护着没动。
+    if (r && r.ok === false) {
+      toast(r.message || "回滚没有完全执行，请查看详情", "error");
+    } else if (r && r.partial) {
+      toast("部分回滚完成，有面失败：" + JSON.stringify(r.failed || []), "error");
+    } else {
+      toast("已回滚", "ok");
+    }
+    await loadOverview();
+  } catch (e) { toast(e.message, "error"); }
+};
+window.deleteAuto = async (id) => {
+  // 删除是不可逆的（网关图和云端场景都没了），必须先确认。
+  // 对比：「清空对话」这种小事反而有确认 —— 顺序本来反了。
+  const row = (overviewCache.managed || []).find((x) => String(x.id) === String(id));
+  const label = row ? `「${row.name}」` : "这条自动化";
+  if (!confirm(`要删除${label}吗？\n\n删了就找不回来了（网关里的规则和米家侧的场景都会删掉）。`)) return;
+  try {
+    const r = await api(`/api/automations/${id}`, { method: "DELETE" });
+    if (r && r.ok === false) {
+      toast(r.message || "部分面没删成功，已标记为待清理，可以再点一次删除", "error");
+    } else {
+      toast("已删除", "ok");
+    }
+    await loadOverview();
+  } catch (e) { toast(e.message, "error"); }
+};
 
 // ---------------------------------------------------------------- 中枢变量
 async function loadVariables() {
@@ -678,10 +1013,10 @@ function renderVariablesTable() {
   $("#vars-table-wrap").innerHTML = items.length
     ? `<table class="data-table"><thead><tr><th>变量名称</th><th>作用域</th><th>类型</th><th>当前值</th><th>写者</th><th>读者</th></tr></thead><tbody>
         ${items.map((v) => `<tr>
-          <td><strong>${v.name}</strong><div class="muted" style="font-size:11px">${v.id}</div></td>
+          <td><strong>${esc(v.name)}</strong><div class="muted" style="font-size:11px">${esc(v.id)}</div></td>
           <td><span class="pill ${v.is_global ? "warn" : "muted"}">${v.is_global ? "全局" : v.scope}</span></td>
           <td>${v.type || "-"}</td>
-          <td><code>${JSON.stringify(v.value)}</code></td>
+          <td><code>${esc(JSON.stringify(v.value))}</code></td>
           <td>${(v.writers || []).join("、") || "-"}</td>
           <td>${(v.readers || []).join("、") || "-"}</td>
         </tr>`).join("")}
@@ -694,12 +1029,38 @@ $("#btn-refresh-vars").addEventListener("click", loadVariables);
 
 // ---------------------------------------------------------------- 概览 Dashboard
 function renderDashboard() {
-  $("#kpi-devices").textContent = currentProfile ? currentProfile.device_count : 0;
-  $("#kpi-rooms").textContent = currentProfile ? `${currentProfile.room_count} 个房间` : "未扫描";
+  // 兜底：老版本 profile / 手工导入的数据可能没有 device_count / room_count，
+  // 直接用会渲染出「undefined 个房间」。按实际数组长度算一遍更稳。
+  const _devN = currentProfile
+    ? (currentProfile.device_count ?? (currentProfile.devices || []).length)
+    : 0;
+  const _roomN = currentProfile
+    ? (currentProfile.room_count ?? (currentProfile.rooms || []).length)
+    : 0;
+  $("#kpi-devices").textContent = _devN;
+  $("#kpi-rooms").textContent = currentProfile ? `${_roomN} 个房间` : "未扫描";
   $("#kpi-gw-autos").textContent = (overviewCache.gateway || []).length;
   $("#kpi-mh-autos").textContent = (overviewCache.mihome || []).length;
   $("#kpi-managed").textContent = (overviewCache.managed || []).length;
   $("#kpi-vars").textContent = `${varsCache.length} 个中枢变量`;
+
+  // 概览页顶部的一句话结论：复用健康检查的数据，让用户打开就知道「现在怎么样」
+  fetch("/api/health/overview", { headers: authHeaders() }).then((r) => r.json()).then((h) => {
+    const el = $("#dash-verdict");
+    if (!el || !h || !h.verdict) return;
+    const cls = h.level === "ok" ? "ok" : (h.level === "warn" ? "warn" : "danger");
+    const ic = h.level === "ok" ? "check" : "sparkle";
+    const need = h.counts && h.counts.open_proposals;
+    el.innerHTML = `
+      <div class="evo-verdict ${cls}" style="margin-bottom:0">
+        <div class="evo-verdict-icon">${icon(ic, "ic-lg")}</div>
+        <div style="flex:1">
+          <div class="evo-verdict-title">${esc(h.verdict)}</div>
+          <div class="evo-verdict-detail">${esc(h.detail)}</div>
+        </div>
+        ${need || h.level !== "ok" ? `<button class="btn" onclick="navTo('evolution')">去看看 →</button>` : ""}
+      </div>`;
+  }).catch(() => {});
 
   const rec = (overviewCache.managed || []).slice(0, 5);
   $("#dash-recent-autos").innerHTML = rec.length
@@ -709,26 +1070,172 @@ function renderDashboard() {
 
 // ---------------------------------------------------------------- 进化中心 & 必学规范
 async function loadEvolution() {
-  const ins = await api("/api/evolution/insights");
-  const openProps = (ins.proposals || []).filter((p) => p.status === "open");
-  $("#proposals-list").innerHTML = openProps.length ? openProps.map((p) => `
-    <div class="item-row">
-      <div><strong>${p.title}</strong><div class="hint">${p.description}</div></div>
-      <div class="actions"><button class="btn primary" onclick="applyProp(${p.id})">一键采纳</button><button class="btn" onclick="dismissProp(${p.id})">忽略</button></div>
-    </div>`).join("") : `<p class="hint">暂无待处理优化提案。</p>`;
-  $("#dash-proposals").innerHTML = openProps.length ? openProps.slice(0, 3).map((p) => `<div class="item-row"><div><strong>${p.title}</strong></div><button class="btn" onclick="navTo('evolution')">处理</button></div>`).join("") : `<p class="hint">系统运行稳定，暂无优化提案。</p>`;
-  $("#facts-list").innerHTML = (ins.device_facts || []).length ? ins.device_facts.map((f) => `<div class="item-row"><div><strong>${f.name}</strong><div class="hint">超时 ${f.timeout_count} 次 · ${f.needs_retry_verify ? "已开启下发复核" : "稳定"}</div></div></div>`).join("") : `<p class="hint">暂无设备异常事实记录。</p>`;
-  $("#rules-list").innerHTML = (ins.rules || []).length ? ins.rules.map((r) => `<div class="item-row"><div><strong>[${r.scope_type}] ${r.title}</strong><div class="hint">${r.content}</div></div><button class="btn danger" onclick="delRule(${r.id})">删除</button></div>`).join("") : `<p class="hint">暂无规则。</p>`;
-
+  let h;
   try {
-    const m = await api("/api/knowledge/mandatory");
-    $("#mandatory-rules-box").textContent = m.content || "";
+    h = await api("/api/health/overview");
+  } catch (e) {
+    $("#evolution-summary").innerHTML = `<p class="hint">健康检查暂时不可用：${esc(e.message)}</p>`;
+    return;
+  }
+
+  // ---- 第一屏：一句话结论 ----
+  const cls = h.level === "ok" ? "ok" : (h.level === "warn" ? "warn" : "danger");
+  const iconName = h.level === "ok" ? "check" : "sparkle";
+  $("#evolution-summary").innerHTML = `
+    <div class="evo-verdict ${cls}">
+      <div class="evo-verdict-icon">${icon(iconName, "ic-lg")}</div>
+      <div>
+        <div class="evo-verdict-title">${esc(h.verdict)}</div>
+        <div class="evo-verdict-detail">${esc(h.detail)}</div>
+      </div>
+    </div>
+    <div class="evo-kpis">
+      <div><b>${h.counts.managed}</b><span>条托管自动化</span></div>
+      <div><b>${h.counts.runtime_checked}</b><span>条已检查</span></div>
+      <div><b class="${h.counts.open_proposals ? "warn" : ""}">${h.counts.open_proposals}</b><span>条待你决定</span></div>
+      <div><b class="${h.counts.offline_devices ? "warn" : ""}">${h.counts.offline_devices}</b><span>台设备离线</span></div>
+    </div>`;
+
+  // ---- 需要你处理的事 ----
+  const props = h.proposals || [];
+  const card = $("#evo-actions-card");
+  if (!props.length) {
+    card.style.display = "none";
+  } else {
+    card.style.display = "";
+    $("#proposals-list").innerHTML = props.map((p) => `
+      <div class="item-row">
+        <div>
+          <strong>${esc(p.title)}</strong>
+          <div class="hint">${esc(p.description)}</div>
+        </div>
+        <div class="actions">
+          <button class="btn primary" onclick="applyProp(${Number(p.id) || 0})">就这么办</button>
+          <button class="btn ghost" onclick="dismissProp(${Number(p.id) || 0})">不用了</button>
+        </div>
+      </div>`).join("");
+  }
+
+  // ---- 运行情况 ----
+  $("#evo-log-window").textContent = h.log_window || "";
+  const rt = h.runtime || [];
+  $("#runtime-list").innerHTML = rt.length
+    ? rt.map((r) => `
+      <div class="item-row">
+        <div>
+          <strong>${esc(r.name)}</strong>
+          <div class="hint">${esc(r.summary)}</div>
+        </div>
+        <div class="evo-state">
+          <span class="pill ${r.status_class}">${esc(r.status_label)}</span>
+          <span class="hint">触发 ${r.trigger_count} 次${r.error_count ? ` · 报错 ${r.error_count} 次` : ""}</span>
+        </div>
+      </div>`).join("")
+    : `<p class="hint">还没有托管自动化，所以没什么可检查的。去「新建自动化」建一条，过一阵再来这里看它的运行情况。</p>`;
+
+  // ---- 设备情况 ----
+  const off = h.offline_devices || [];
+  const bad = h.device_facts || [];
+  let devHtml = "";
+  if (bad.length) {
+    devHtml += bad.map((f) => `
+      <div class="item-row">
+        <div>
+          <strong>${esc(f.name)}${f.room ? ` · ${esc(f.room)}` : ""}</strong>
+          <div class="hint">${esc(f.advice)}（收不到指令 ${f.timeout_count} 次）</div>
+        </div>
+        <span class="pill warn">不稳定</span>
+      </div>`).join("");
+  }
+  if (off.length) {
+    // 离线设备可能几十台（灯泡、加湿器平时就断电），全铺开会刷屏。
+    // 默认折叠，只给一句概括，想看的自己展开。
+    devHtml += `
+      <details style="margin-top:12px">
+        <summary style="cursor:pointer;color:var(--muted);font-size:13px">
+          另外有 ${off.length} 台设备现在连不上（点开看清单）
+        </summary>
+        <p class="hint" style="margin:8px 0 6px">
+          灯泡、加湿器、足浴盆这类平时就断电的，显示离线很正常，不用管。
+          只有当某台设备**被自动化当触发条件**、又一直离线时，那条自动化才会不生效。
+        </p>
+        ${off.map((d) => `
+        <div class="item-row" style="padding:6px 0">
+          <div><strong>${esc(d.name)}</strong><div class="hint">${esc(d.room || "")}</div></div>
+          <span class="pill muted">离线</span>
+        </div>`).join("")}
+      </details>`;
+  }
+  $("#facts-list").innerHTML = devHtml || `<p class="hint">所有设备都在线，也没有发现下发不稳定的。✅</p>`;
+
+  // ---- 家庭规矩 ----
+  try {
+    const res = await api("/api/learning/rules");
+    const rules = res.items || [];
+    window.__autoRules = res.auto_count || 0;
+    $("#rules-list").innerHTML = rules.length
+      ? rules.map((r) => `
+        <div class="item-row">
+          <div>
+            <strong>${esc(r.title)}</strong>
+            ${r.auto ? '<span class="pill warn" style="margin-left:6px">自动学到</span>' : '<span class="pill muted" style="margin-left:6px">你写的</span>'}
+            <div class="hint">${esc(r.content)}</div>
+          </div>
+          <button class="btn danger" onclick="delRule(${Number(r.id) || 0})">删除</button>
+        </div>`).join("")
+      : `<p class="hint">还没写过。不影响使用。系统过一阵会自己从你的操作里学一些。</p>`;
+  } catch (_) { $("#rules-list").innerHTML = ""; }
+
+  // ---- 首页的待处理提案也要同步 ----
+  try {
+    $("#dash-proposals").innerHTML = props.length
+      ? props.slice(0, 3).map((p) => `<div class="item-row"><div><strong>${esc(p.title)}</strong></div><button class="btn" onclick="navTo('evolution')">处理</button></div>`).join("")
+      : `<p class="hint">系统运行稳定，暂无待处理事项。</p>`;
   } catch (_) {}
+
+  // ---- 技术细节（懒加载）----
+  if (typeof window.__mandatoryLoaded === "undefined") {
+    try {
+      const m = await api("/api/knowledge/mandatory");
+      $("#mandatory-rules-box").textContent = m.content || "";
+      window.__mandatoryLoaded = true;
+    } catch (_) {}
+  }
 }
+
+window.runLearning = async () => {
+  try {
+    const r = await api("/api/learning/scan", { method: "POST", body: "{}" });
+    if (r.learned && r.learned.length) {
+      toast(`学到了 ${r.learned.length} 条新规矩`, "ok");
+    } else {
+      toast("暂时没有新发现（你还没删过/停用过 AI 建的规则）", "info");
+    }
+    await loadEvolution();
+  } catch (e) { toast(e.message, "error"); }
+};
+
+async function loadDevicesHealth() {
+  await loadEvolution();
+}
+
 window.applyProp = async (id) => { try { await api(`/api/evolution/proposals/${id}/apply`, { method: "POST" }); toast("提案已采纳", "ok"); await loadEvolution(); await loadOverview(); } catch (e) { toast(e.message, "error"); } };
 window.dismissProp = async (id) => { await api(`/api/evolution/proposals/${id}/dismiss`, { method: "POST" }); await loadEvolution(); };
 window.delRule = async (id) => { await api(`/api/evolution/rules/${id}`, { method: "DELETE" }); await loadEvolution(); };
-$("#btn-evo-scan").addEventListener("click", async () => { try { await api("/api/evolution/scan", { method: "POST", body: JSON.stringify({}) }); toast("扫描完成", "ok"); await loadEvolution(); } catch (e) { toast(e.message, "error"); } });
+$("#btn-evo-scan").addEventListener("click", async () => {
+  const btn = $("#btn-evo-scan");
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = "检查中…";
+  try {
+    await api("/api/evolution/scan", { method: "POST", body: JSON.stringify({}) });
+    await loadEvolution();
+    toast("检查完成", "ok");
+  } catch (e) {
+    toast(e.message, "error");
+  } finally {
+    btn.disabled = false; btn.textContent = old;
+  }
+});
 $("#btn-add-rule").addEventListener("click", async () => {
   const title = $("#rule-title").value.trim(), content = $("#rule-content").value.trim();
   if (!title || !content) return toast("请填写规则标题和内容", "error");
@@ -816,10 +1323,10 @@ $("#btn-save-cfg").addEventListener("click", async () => {
 $("#btn-test-ai").addEventListener("click", async () => {
   try {
     const r = await api("/api/ai/test", { method: "POST", body: JSON.stringify(aiFormOverride()) });
-    $("#cfg-msg").textContent = `✅ 连接成功 [${r.protocol}] ${r.model} (${r.reply})`;
+    $("#cfg-msg").textContent = `连接成功 · [${r.protocol}] ${r.model}（${r.reply}）`;
     toast("AI 连通性测试通过", "ok");
   } catch (e) {
-    $("#cfg-msg").textContent = `❌ 连接失败：${e.message}`;
+    $("#cfg-msg").textContent = `连接失败：${e.message}`;
     toast(e.message, "error");
   }
 });
@@ -834,6 +1341,7 @@ async function loadBackups() {
 $("#btn-refresh-backups").addEventListener("click", loadBackups);
 
 (async function init() {
+  await loadBuilderCatalog(true);
   addTriggerRow();
   addActionRow();
   await refreshStatus();
@@ -841,6 +1349,27 @@ $("#btn-refresh-backups").addEventListener("click", loadBackups);
   await loadOverview();
   await loadEvolution();
   await loadConfig();
+  // 深链接：#chat / #studio 之类，方便直接跳到某页（也方便截图与排错）
+  // hash 可能是 "#studio?mode=builder"，要先按 ? 拆开再查
+  const rawHash = (location.hash || "").replace("#", "").trim();
+  const [hashPage, hashQuery] = rawHash.split("?");
+  const hashParams = new URLSearchParams(hashQuery || "");
+  const mode = hashParams.get("mode") || new URLSearchParams(location.search).get("mode");
+  const filter = hashParams.get("filter");
+  if (filter) {
+    autoFilter = filter;
+    setTimeout(() => {
+      $$("#auto-filter-group .seg").forEach((b) => b.classList.toggle("active", b.dataset.filter === filter));
+      if (typeof renderOverviewTable === "function") renderOverviewTable();
+    }, 600);
+  }
+  if (hashPage && PAGE_META[hashPage]) {
+    navTo(hashPage);
+    if (hashPage === "studio" && mode === "builder") {
+      const btn = document.querySelector('#studio-mode-group .seg[data-mode="builder"]');
+      if (btn) btn.click();
+    }
+  }
 })();
 
 // ================================================================ 问 AI（聊天）
@@ -848,7 +1377,23 @@ $("#btn-refresh-backups").addEventListener("click", loadBackups);
 // 这里断了就连回去接着看，不会让用户看到一个空泡泡。
 const CHAT_RESUME_KEY = "ap_chat_job";
 let chatStreaming = false;
+let chatImages = [];   // 待发送的图片（data URL）
 let chatJobId = null;
+
+/* 生成一个 SVG 图标（引用 index.html 里的 sprite）。cls 可传 "ic" / "ic-lg"。 */
+function icon(name, cls) {
+  return `<svg class="${cls || "ic"}" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+}
+
+/* 设备角色 -> 中文。后端返回的是 light/presence/other 这种字段名，
+   直接显示给用户等于让他读代码。 */
+const ROLE_ZH = {
+  light: "灯", plug: "插座", wall_switch: "墙壁开关", curtain: "窗帘",
+  climate: "空调/温控", presence: "人体存在传感器", motion: "人体移动传感器",
+  contact: "门窗传感器", illuminance: "光照传感器", sensor: "温湿度传感器",
+  speaker: "音箱", hub: "网关", bridge_switch: "桥接开关", other: "其他设备",
+};
+function roleZh(r) { return ROLE_ZH[r] || "其他设备"; }
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => (
@@ -909,7 +1454,7 @@ function chatAddPending(pending, bubble) {
     dl.push(["规则", pending.title || ""]);
     dl.push(["原因", pending.reason || ""]);
   }
-  box.innerHTML = `<h4>${isDeploy ? "🛠 待你确认：创建自动化" : "🛠 待你确认：启停改动"}</h4>
+  box.innerHTML = `<h4>${icon("wrench")}${isDeploy ? "待你确认：创建自动化" : "待你确认：启停改动"}</h4>
     <dl>${dl.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
     <div class="actions">
       <button class="btn primary" data-act="confirm">确认执行</button>
@@ -926,13 +1471,14 @@ function chatAddPending(pending, bubble) {
     btnOk.disabled = true;
     btnOk.textContent = "执行中…";
     try {
+      // 带上服务端签发的一次性令牌；后端凭它取回原方案，不完全信我们传的内容
       const r = await api("/api/chat/pending/confirm", {
         method: "POST",
-        body: JSON.stringify({ action: pending }),
+        body: JSON.stringify({ action: pending, confirm_token: pending.confirm_token || "" }),
       });
       box.classList.add("done");
       box.querySelector(".actions").innerHTML =
-        `<span class="hint">✅ ${esc(r.message || "已完成")}</span>`;
+        `<span class="hint">${icon("check")}${esc(r.message || "已完成")}</span>`;
       toast(r.message || "已完成", "ok");
       loadOverview();
     } catch (e) {
@@ -949,7 +1495,7 @@ function chatAddTool(data, container) {
   const chip = document.createElement("div");
   chip.className = `chat-tool-chip ${data.ok ? "" : "fail"}`;
   const args = data.params && Object.keys(data.params).length ? JSON.stringify(data.params) : "";
-  chip.textContent = `${data.ok ? "✓" : "✗"} ${data.method}${args ? ` (${args})` : ""}`.slice(0, 160);
+  chip.innerHTML = `${icon(data.ok ? "check" : "x")}${esc(data.method)}${args ? esc(" (" + args + ")") : ""}`.slice(0, 400);
   const det = document.createElement("div");
   det.className = "chat-tool-detail hidden";
   det.textContent = data.ok
@@ -1062,11 +1608,33 @@ async function chatResumeJob(jobId, ctx) {
 async function chatSend(text) {
   if (chatStreaming) { toast("还在回答上一个问题，稍等一下", "info"); return; }
   text = (text || "").trim();
-  if (!text) return;
+  const imgs = chatImages.slice();
+  if (!text && !imgs.length) return;
 
   const input = $("#chat-text");
   if (input) { input.value = ""; input.style.height = "auto"; }
-  chatRow("user").bubble.textContent = text;
+
+  // 用户气泡：有图先显示缩略图，再显示文字
+  const userBubble = chatRow("user").bubble;
+  if (imgs.length) {
+    const wrap = document.createElement("div");
+    wrap.className = "msg-images";
+    imgs.forEach((src) => {
+      const im = document.createElement("img");
+      im.src = src;
+      im.title = "点击放大";
+      im.addEventListener("click", () => window.open(src, "_blank"));
+      wrap.appendChild(im);
+    });
+    userBubble.appendChild(wrap);
+  }
+  if (text) {
+    const t = document.createElement("div");
+    t.textContent = text;
+    userBubble.appendChild(t);
+  }
+  chatImages = [];
+  renderAttachPreview();
 
   const { row, bubble } = chatRow("assistant");
   bubble.classList.add("typing");
@@ -1084,8 +1652,8 @@ async function chatSend(text) {
   try {
     const resp = await fetch("/api/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: text }),
+      headers: authHeaders(),
+      body: JSON.stringify({ message: text, images: imgs }),
     });
     let st = await chatPumpSSE(resp, ctx);
     if (st === "broken" && ctx.jobId) {
@@ -1166,6 +1734,93 @@ async function chatLoadHistory() {
 
 window.chatQuick = (t) => { navTo("chat"); chatSend(t); };
 
+// ---------------------------------------------------------------- 图片上传
+const MAX_IMG = 4;
+const MAX_IMG_BYTES = 4 * 1024 * 1024;
+
+function renderAttachPreview() {
+  const box = $("#chat-attach-preview");
+  if (!box) return;
+  if (!chatImages.length) {
+    box.classList.add("hidden");
+    box.innerHTML = "";
+    return;
+  }
+  box.classList.remove("hidden");
+  box.innerHTML = chatImages
+    .map((src, i) => `<div class="attach-thumb"><img src="${src}" alt="附图${i + 1}" /><button class="rm" data-i="${i}" title="移除">×</button></div>`)
+    .join("");
+  box.querySelectorAll(".rm").forEach((b) => {
+    b.addEventListener("click", () => {
+      chatImages.splice(Number(b.dataset.i), 1);
+      renderAttachPreview();
+    });
+  });
+}
+
+function readImageFile(file) {
+  return new Promise((resolve, reject) => {
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
+      reject(new Error(`「${file.name}」不是支持的图片格式（只收 PNG/JPG/WebP/GIF）`));
+      return;
+    }
+    if (file.size > MAX_IMG_BYTES) {
+      reject(new Error(`「${file.name}」太大了（${(file.size / 1048576).toFixed(1)}MB，上限 4MB）`));
+      return;
+    }
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result || ""));
+    fr.onerror = () => reject(new Error(`读不了「${file.name}」`));
+    fr.readAsDataURL(file);
+  });
+}
+
+async function addImageFiles(files) {
+  const list = [...(files || [])];
+  for (const f of list) {
+    if (chatImages.length >= MAX_IMG) {
+      toast(`一次最多带 ${MAX_IMG} 张图`, "error");
+      break;
+    }
+    try {
+      chatImages.push(await readImageFile(f));
+    } catch (e) {
+      toast(e.message, "error");
+    }
+  }
+  renderAttachPreview();
+}
+
+(function bindImageUpload() {
+  const btn = $("#btn-chat-attach");
+  const file = $("#chat-file");
+  if (btn && file) {
+    btn.addEventListener("click", () => file.click());
+    file.addEventListener("change", async () => {
+      await addImageFiles(file.files);
+      file.value = "";   // 允许重复选同一张
+    });
+  }
+  // 直接粘贴截图（Cmd/Ctrl+V）—— 小白最常见的传图方式
+  const ta = $("#chat-text");
+  if (ta) {
+    ta.addEventListener("paste", async (e) => {
+      const items = [...(e.clipboardData?.items || [])];
+      const imgs = items.filter((x) => x.type.startsWith("image/")).map((x) => x.getAsFile()).filter(Boolean);
+      if (imgs.length) {
+        e.preventDefault();
+        await addImageFiles(imgs);
+      }
+    });
+    // 拖图进来
+    ta.addEventListener("dragover", (e) => { e.preventDefault(); });
+    ta.addEventListener("drop", async (e) => {
+      const files = [...(e.dataTransfer?.files || [])].filter((f) => f.type.startsWith("image/"));
+      if (files.length) { e.preventDefault(); await addImageFiles(files); }
+    });
+  }
+})();
+
 (function bindChat() {
   const send = $("#btn-chat-send");
   const input = $("#chat-text");
@@ -1186,7 +1841,7 @@ window.chatQuick = (t) => { navTo("chat"); chatSend(t); };
   if (clr) clr.addEventListener("click", async () => {
     if (!confirm("清空全部对话记录？")) return;
     await api("/api/chat/clear", { method: "POST", body: "{}" });
-    $("#chat-log").innerHTML = '<div class="chat-empty"><div class="chat-empty-icon">💬</div><p><strong>对话已清空。</strong></p></div>';
+    $("#chat-log").innerHTML = `<div class="chat-empty"><div class="chat-empty-icon">${icon("robot", "ic-lg")}</div><p><strong>对话已清空。</strong></p></div>`;
     toast("已清空", "ok");
   });
 })();

@@ -170,3 +170,89 @@ def test_validator_rejects_bad_dtype():
     res = validator.validate_plan(plan, _prof())
     assert res["ok"] is False
     assert "dtype" in "\n".join(res["errors"])
+
+
+def test_validator_catches_port_clash_on_value_port():
+    """多路上游写同一个「值语义」端口 → 网关静默覆盖，必须拦下。
+
+    真实事故（xgg）：logicAnd 只有 input0/input1，却接了 4 路上游，
+    两路写 input0、两路写 input1。图上看着逻辑完整，实际只生效一路。
+    """
+    nodes = [
+        _node("t1", "deviceInput", {"did": "101", "siid": 2, "piid": 1},
+              outputs={"output": ["and.input0"]}),
+        _node("t2", "deviceInput", {"did": "101", "siid": 2, "piid": 1},
+              outputs={"output": ["and.input0"]}),   # ← 和 t1 抢同一个端口
+        _node("t3", "deviceInput", {"did": "101", "siid": 2, "piid": 1},
+              outputs={"output": ["and.input1"]}),
+        _node("and", "logicAnd", {}, inputs={"input0": None, "input1": None},
+              outputs={"output": ["out.trigger"]}),
+        _node("out", "deviceOutput", {"did": "101", "siid": 2, "piid": 1, "value": False},
+              inputs={"trigger": None}),
+    ]
+    plan = {"name": "[AP] 端口冲突", "gateway_graph": {"name": "[AP] 端口冲突", "nodes": nodes}}
+    res = validator.validate_plan(plan, _prof())
+    assert res["ok"] is False
+    assert "端口冲突" in "\n".join(res["errors"])
+
+
+def test_validator_allows_multiple_writers_on_event_port():
+    """事件语义端口多路是合法设计，绝不能误拦。
+
+    condition.trigger 同时接「按键」和「判据翻真」是刻意为之（xgg 的两个真实修复）。
+    """
+    nodes = [
+        _node("btn", "deviceInput", {"did": "101", "siid": 2, "piid": 1},
+              outputs={"output": ["cond.trigger"]}),
+        _node("gate", "deviceInput", {"did": "101", "siid": 2, "piid": 1},
+              outputs={"output": ["cond.trigger"]}),   # ← 第二路写 trigger，合法
+        _node("cond", "condition", {}, inputs={"trigger": None, "condition": None},
+              outputs={"met": ["out.trigger"], "unmet": []}),
+        _node("guard", "deviceInput", {"did": "101", "siid": 2, "piid": 1},
+              outputs={"output": ["cond.condition"]}),
+        _node("out", "deviceOutput", {"did": "101", "siid": 2, "piid": 1, "value": False},
+              inputs={"trigger": None}),
+    ]
+    plan = {"name": "[AP] 事件端口多路", "gateway_graph": {"name": "[AP] 事件端口多路", "nodes": nodes}}
+    res = validator.validate_plan(plan, _prof())
+    assert "端口冲突" not in "\n".join(res["errors"])
+
+
+def test_validator_catches_dangling_logicand_input():
+    """logicAnd 声明了没有上游的端口 → 整个节点不求值（不是只影响那个端口）。"""
+    nodes = [
+        _node("t1", "deviceInput", {"did": "101", "siid": 2, "piid": 1},
+              outputs={"output": ["and.input0"]}),
+        # 只接了 input0，却声明了 input0/input1/input2
+        _node("and", "logicAnd", {}, inputs={"input0": None, "input1": None, "input2": None},
+              outputs={"output": ["out.trigger"]}),
+        _node("out", "deviceOutput", {"did": "101", "siid": 2, "piid": 1, "value": False},
+              inputs={"trigger": None}),
+    ]
+    plan = {"name": "[AP] 悬空输入", "gateway_graph": {"name": "[AP] 悬空输入", "nodes": nodes}}
+    res = validator.validate_plan(plan, _prof())
+    assert res["ok"] is False
+    joined = "\n".join(res["errors"])
+    assert "没有上游的端口" in joined
+
+
+def test_validator_rejects_sec_unit():
+    """cfg.unit 写 "sec" 必须被拦（真机只认 ms/s/min/hour）。"""
+    plan = {
+        "name": "[AP] unit 错误",
+        "gateway_graph": {
+            "name": "[AP] unit 错误",
+            "nodes": [
+                _node("n1", "deviceInput", {"did": "101", "siid": 2, "piid": 1},
+                      outputs={"output": ["n2.input"]}),
+                _node("n2", "delay", {"timeout": 5000}, inputs={"input": None},
+                      outputs={"output": ["n3.trigger"]},
+                      cfg_extra={"unit": "sec", "value": 5}),
+                _node("n3", "deviceOutput", {"did": "101", "siid": 2, "piid": 1, "value": False},
+                      inputs={"trigger": None}),
+            ],
+        },
+    }
+    res = validator.validate_plan(plan, _prof())
+    assert res["ok"] is False
+    assert "cfg.unit" in "\n".join(res["errors"])

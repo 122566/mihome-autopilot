@@ -164,6 +164,41 @@ def _fetch(urn: str, timeout: float = 8.0) -> dict[str, Any]:
     return out
 
 
+def has_access_info(urn: str) -> bool:
+    """这份 spec 里有没有「可读/可写」信息。
+
+    踩过的坑：`_fetch` 会同时抓中文站（只有名字）和 miot-spec.org（有 access/format）。
+    英文站请求失败时只剩名字 → **缓存里没有 access**。
+    而 `validate_property` 的只读判断是 `if need_write and access and "write" not in access`，
+    access 为空列表时整条跳过 → **只读属性写成动作时静默放行**。
+    所以调用方必须能区分「确认可写」和「不知道能不能写」。
+    """
+    d = get(urn, allow_network=False)
+    for svc in (d.get("services") or {}).values():
+        if svc.get("prop_meta"):
+            return True
+    return False
+
+
+def refresh(urn: str) -> dict[str, Any]:
+    """强制重新抓一次 spec（并覆盖磁盘缓存）。给「缓存缺 access」这种情况兜底。"""
+    urn = str(urn or "").strip()
+    if not urn.startswith("urn:miot-spec"):
+        return {"urn": urn, "services": {}}
+    with _LOCK:
+        _MEM.pop(urn, None)
+        _DEAD.pop(urn, None)
+    snap = _snapshot().get(urn)
+    data = _fetch(urn)
+    if snap and snap.get("services"):
+        data = _merge(snap, data)
+    if data.get("services"):
+        _save_disk(urn, data)
+        with _LOCK:
+            _MEM[urn] = data
+    return data
+
+
 def get(urn: str, *, allow_network: bool = True) -> dict[str, Any]:
     urn = str(urn or "").strip()
     if not urn.startswith("urn:miot-spec"):
@@ -270,7 +305,11 @@ def validate_property(
         return False, f"设备 {urn} 的 siid={siid} 不存在 piid={piid}"
     meta = (svc.get("prop_meta") or {}).get(str(piid)) or {}
     access = meta.get("access") or []
-    if need_write and access and "write" not in access:
+    if not access:
+        # 没有 access 信息 ≠ 可写。返回单独的状态让调用方**提醒**用户，
+        # 而不是当成可写静默放行（实测就是这样漏过了「写只读属性」）。
+        return True, "unknown_access"
+    if need_write and "write" not in access:
         return False, f"属性 {siid}.{piid}（{props.get(str(piid), '')}）为只读属性，access={access}，禁止用于下发控制"
     return True, "ok"
 

@@ -1,6 +1,7 @@
 """三层自进化闭环引擎：L1 设备实测事实 -> L2 自动验效与反例发现 -> L3 提案采纳与规则蒸馏。"""
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Any
@@ -163,18 +164,53 @@ def run_verifications(log_lines: list[str], profile: dict[str, Any]) -> dict[str
             continue
 
         g_rows = [r for r in rows if r["gid"] == gid]
-        # 「触发次数」= 链路里出现过几次 src 侧输出（每个节点执行一次就有一行）
-        trig_cnt = sum(1 for r in g_rows if r["src_port"] in ("output", "met") and r["src_id"])
+
+        # 「触发次数」= **触发源节点**输出的事件次数，不是行数。
+        #
+        # 这里踩过坑：一开始把所有 src_port=="output" 的行都算成触发，
+        # 实测一页日志 27381 行里 23902 行的 src_port 都是 "output"
+        # （每个中间节点都从 output 出口往下走），于是「触发次数」虚高 100 倍，
+        # 一条从没真正执行过的自动化也会显示「已触发 2 万次」。
+        #
+        nodes = ((item.get("compiled") or {}).get("gateway_graph") or {}).get("nodes") or []
+
+        # 正确口径：只有**触发源节点**（deviceInput / alarmClock / varChange /
+        # onLoad / loop / timeRange）的产出才算一次触发。
+        trigger_ids = {
+            str(n.get("id") or "")
+            for n in nodes
+            if str(n.get("type")) in (
+                "deviceInput", "alarmClock", "varChange", "onLoad", "loop", "timeRange"
+            )
+        }
+        trig_cnt = sum(1 for r in g_rows if r["src_id"] and r["src_id"] in trigger_ids)
+
+        # 动作真正下达成功的次数（用于区分「触发了但没执行」）
+        action_ids = {
+            str(n.get("id") or "")
+            for n in nodes
+            if str(n.get("type")) in ("deviceOutput", "varSetNumber", "varSetString")
+        }
+        act_cnt = sum(
+            1 for r in g_rows
+            if ((r["src_id"] and r["src_id"] in action_ids)
+                or (r["dst_id"] and r["dst_id"] in action_ids))
+            and "205006" not in r["value"]
+        )
         err_cnt = sum(1 for r in g_rows if r["is_error"] or "-205006" in r["value"] or "-205006" in r["detail"])
 
-        # 识别含开关动作的自动化是否存在误关反例
+        # ⚠️ 「误关反例」检测已停用（2026-11-28 实测证明原理上不成立）。
+        #
+        # 原设计是：日志里看到「本规则关了灯」后 120 秒内又「开灯」，就判定误关。
+        # 但真机日志 **27981 行全部带 gid** —— 每一行都是某条规则执行产生的，
+        # 用户手动在手机/开关上开灯**根本不会产生日志行**。
+        # 所以「关灯后用户手动重开」这个信号在网关日志里永远抓不到，
+        # 这个指标只会恒为 0，或者误判成「规则自己关了又自己开」。
+        #
+        # 要真正检测误关，得从别的输入源拿：云端属性变更历史、或直接问用户
+        # 「刚才是不是你开的灯」。在拿到那个数据源之前，保留代码但不产出提案，
+        # 免得给用户一堆假建议。
         reopen_cnt = 0
-        nodes = ((item.get("compiled") or {}).get("gateway_graph") or {}).get("nodes") or []
-        outs = [n for n in nodes if n.get("type") == "deviceOutput"]
-        off_n = next((n["id"] for n in outs if (n.get("props") or {}).get("value") is False), "")
-        on_n = next((n["id"] for n in outs if (n.get("props") or {}).get("value") is True), "")
-        if off_n and on_n:
-            reopen_cnt = _detect_reopen_count(g_rows, gid, off_n, on_n, reopen_win)
 
         if reopen_cnt >= reopen_thresh:
             bp = item.get("blueprint") or {}
@@ -194,13 +230,13 @@ def run_verifications(log_lines: list[str], profile: dict[str, Any]) -> dict[str
             summary = f"触发 {trig_cnt} 次，疑似误关反例 {reopen_cnt} 次，已生成延时调优提案"
         elif err_cnt > 0:
             status = "attention"
-            summary = f"触发 {trig_cnt} 次，检测到 {err_cnt} 次执行异常"
+            summary = f"触发 {trig_cnt} 次、动作 {act_cnt} 次，检测到 {err_cnt} 次执行异常"
         elif trig_cnt == 0:
             status = "watching"
             summary = "观察中：当前日志窗口暂无触发记录"
         else:
             status = "healthy"
-            summary = f"运行正常：已触发 {trig_cnt} 次，无报错、无误关反例"
+            summary = f"运行正常：触发 {trig_cnt} 次、执行动作 {act_cnt} 次，无报错、无误关反例"
 
         store.upsert_verification(mid, status=status, trigger_count=trig_cnt, error_count=err_cnt, reopen_count=reopen_cnt, summary=summary)
 
@@ -238,13 +274,20 @@ async def apply_proposal(proposal_id: int, profile: dict[str, Any]) -> dict[str,
             enable=item["enabled"],
             managed_id=item["id"],
             reason="before_proposal",
+            # 提案是我们自己算出来的，但用户可能在这期间手工改过网关侧，
+            # 带上基线比对，不一致就拒绝（宁可让用户重来，也不静默覆盖）。
+            base_hash=str((item.get("compiled") or {}).get("gateway_base_hash") or ""),
         )
     if item["mihome_scene_id"] and plan.get("mihome_scene"):
         sc = dict(plan["mihome_scene"])
         sc["scene_id"] = item["mihome_scene_id"]
         sc["enable"] = item["enabled"]
-        xiaomi_cloud.scene_edit(item["home_id"], sc, managed_id=item["id"])
+        # scene_edit 是同步 httpx（含 1 秒起跳的限速 sleep，云端超时 25 秒）。
+        # deploy_plan 早就把它丢线程池了，这里之前忘了 —— 一次提案采纳就能
+        # 把整个服务（含网关保活、聊天 SSE）冻住 25 秒以上。
+        await asyncio.to_thread(xiaomi_cloud.scene_edit, item["home_id"], sc, managed_id=item["id"])
 
+    from .gateway import _sha as _gw_sha
     updated = {
         **item,
         "blueprint": plan["blueprint"],
@@ -252,6 +295,7 @@ async def apply_proposal(proposal_id: int, profile: dict[str, Any]) -> dict[str,
             "gateway_graph": plan.get("gateway_graph"),
             "mihome_scene": plan.get("mihome_scene"),
             "bridge_binding": item.get("compiled", {}).get("bridge_binding"),
+            "gateway_base_hash": _gw_sha((plan.get("gateway_graph") or {}).get("nodes") or []),
         },
         "human_summary": plan["human_summary"],
     }

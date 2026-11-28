@@ -22,6 +22,117 @@ _DURATION_FIELD = {
 }
 
 
+# ---- 端口语义（决定「多路写入」算不算冲突）--------------------------------
+# 值语义：多路上游写同一端口会**静默覆盖**，后写的赢，网关不报错。
+# 事件语义：来一次就触发一次，多路是合法设计（比如 condition.trigger 同时接
+#           「按键」和「判据翻真」两条路，这是刻意为之）。
+_VALUE_PORTS = {
+    "logicAnd": ("input",),      # inputN
+    "logicOr": ("input",),
+    "logicNot": ("input",),
+    "register": ("setTrue", "setFalse"),
+    "condition": ("condition",),
+}
+_EVENT_PORTS = {
+    "condition": ("trigger",),
+    "loop": ("start", "stop"),
+    "deviceOutput": ("trigger",),
+    "deviceGet": ("input",),
+    "delay": ("input",),
+    "statusLast": ("input",),
+    "nop": ("input",),
+}
+
+
+def _is_value_port(ntype: str, port: str) -> bool:
+    prefixes = _VALUE_PORTS.get(ntype)
+    if not prefixes:
+        return False
+    return any(port == p or (p == "input" and port.startswith("input")) for p in prefixes)
+
+
+def _validate_wiring(
+    nodes: list[dict[str, Any]],
+    by_id: dict[str, dict[str, Any]],
+    wired_in: dict[str, set[str]],
+    errors: list[str],
+    warnings: list[str],
+) -> None:
+    """检查两类**网关不会报错、但会让自动化静默失效**的接线问题。
+
+    ① **端口冲突**：多个上游写同一个「值语义」端口 → 后者覆盖前者。
+       真实事故：logicAnd 只有 input0/input1，却接了 4 路上游，
+       两路写 input0、两路写 input1；图上看着逻辑完整，
+       实际「18-20 点只要灯亮就关」，与人在不在无关。网关零报错。
+
+    ② **logicAnd 悬空输入**：`inputs` 里声明了没有上游的端口时，
+       整个节点根本不求值（不是只影响那个端口），而且连输入边日志都不打。
+       真实事故：删掉一个传感器后 andGate 仍声明 input0..input3，input2 悬空，
+       导致该节点两天零求值、灯一次没开，排查时还以为是 delay 坏了。
+       （logicOr / signalOr 不受此影响，所以只查 logicAnd。）
+    """
+    # ① 端口冲突
+    incoming: dict[tuple[str, str], list[str]] = {}
+    for n in nodes:
+        src = str(n.get("id") or "")
+        for port, dsts in (n.get("outputs") or {}).items():
+            for dst in dsts or []:
+                if "." not in str(dst):
+                    continue
+                d_id, d_port = str(dst).rsplit(".", 1)
+                incoming.setdefault((d_id, d_port), []).append(f"{src}.{port}")
+
+    for (d_id, d_port), srcs in incoming.items():
+        if len(srcs) <= 1:
+            continue
+        d_type = str((by_id.get(d_id) or {}).get("type") or "")
+        if _is_value_port(d_type, d_port):
+            errors.append(
+                f"端口冲突：{d_id}.{d_port} 被 {len(srcs)} 路上游同时写入"
+                f"（{'、'.join(srcs)}）。网关不报错，但后写的会静默覆盖前面的，"
+                f"这条自动化的判断会只生效一路。请给每路上游分配独立端口。"
+            )
+
+    # ③ timeRange 是「时间源」不是「闸门」：它没有输入端口，只能接到
+    #    condition.trigger 当触发器用，或直接当条件源喂给逻辑门。
+    #    把它当普通条件串进 logicAnd.input 是错的（它不输出电平真值）。
+    for n in nodes:
+        nid = str(n.get("id") or "")
+        if str(n.get("type")) != "timeRange":
+            continue
+        if nid != "timeRange" and (n.get("inputs") or {}) :
+            errors.append(f"timeRange 节点 {nid} 不应该有输入端口（它是时间源，不是闸门）")
+        for port, dsts in (n.get("outputs") or {}).items():
+            for dst in dsts or []:
+                if "." not in str(dst):
+                    continue
+                d_id, d_port = str(dst).rsplit(".", 1)
+                d_type = str((by_id.get(d_id) or {}).get("type") or "")
+                if d_type in ("logicAnd", "logicOr") and d_port.startswith("input"):
+                    errors.append(
+                        f"timeRange 节点 {nid} 直接连到了 {d_id}.{d_port}（逻辑门输入）。"
+                        f"timeRange 不会输出布尔电平，这样接它永远不起作用。"
+                        f"应改接 condition.trigger。"
+                    )
+
+    # ② 逻辑类节点悬空输入
+    # logicAnd 最严重（整节点不求值），但 logicOr / signalOr 有同类风险：
+    # 声明了永远不会有上游的端口，要么永假要么行为未定义。
+    for n in nodes:
+        if str(n.get("type")) not in ("logicAnd", "logicOr", "signalOr"):
+            continue
+        nid = str(n.get("id") or "")
+        declared = set((n.get("inputs") or {}).keys())
+        used = wired_in.get(nid, set())
+        dangling = declared - used
+        if dangling:
+            errors.append(
+                f"{n.get('type')} 节点 {nid} 声明了没有上游的端口：{'、'.join(sorted(dangling))}。"
+                f"这种节点在网关侧**整个都不会求值**（不是只影响那个端口），"
+                f"而且日志里连输入边都不打，非常难查。请让 inputs 恰好等于已接线的端口集合。"
+            )
+
+
 def _validate_node_shape(nid: str, n: dict[str, Any], errors: list[str]) -> None:
     ntype = str(n.get("type") or nid)
 
@@ -43,6 +154,15 @@ def _validate_node_shape(nid: str, n: dict[str, Any], errors: list[str]) -> None
         # 设备类节点即使没有下游也必须显式给 "output": []
         errors.append(f"节点 {nid}({ntype}) 的 outputs 缺少「output」端口（网关会报 No output）")
 
+    # logicAnd 的 inputs 必须**恰好等于**已接线端口集合。
+    # 声明了没有上游的端口时，整个节点根本不求值（不是只影响那个端口），
+    # 而且连「上游 → 它」的输入边日志都不打，看起来像上游没产出 —— 极难排查。
+    # 实测：logicOr / signalOr 不受影响，只有 logicAnd 有这个问题。
+    if ntype == "logicAnd":
+        declared = set((n.get("inputs") or {}).keys())
+        # 由调用方在跑完连线分析后回填 _wired_in；这里先跳过，见 _validate_wiring
+        pass
+
     # dtype 只接受三个值（真机实测）。写 number/string 会被网关 -10002 拒收。
     props = n.get("props") or {}
     if "dtype" in props:
@@ -51,6 +171,16 @@ def _validate_node_shape(nid: str, n: dict[str, Any], errors: list[str]) -> None
             errors.append(
                 f"节点 {nid}({ntype}) 的 props.dtype={dt!r} 非法，"
                 f"网关只认 boolean / int / float（写 number 或 string 会被 -10002 拒收）"
+            )
+
+    # cfg.unit 只认 ms/s/min/hour（真机 118 个时长节点统计），写 "sec" 会让
+    # 后台显示与 props.timeout 不一致。
+    if ntype in _DURATION_FIELD:
+        unit = (n.get("cfg") or {}).get("unit")
+        if unit is not None and str(unit) not in ("ms", "s", "min", "hour"):
+            errors.append(
+                f"节点 {nid}({ntype}) 的 cfg.unit={unit!r} 非法，"
+                f"只认 ms / s / min / hour（注意不是 sec）"
             )
 
     want = _DURATION_FIELD.get(ntype)
@@ -114,12 +244,15 @@ def _validate_gateway_graph(
                     continue
                 wired_in[d_id].add(d_port)
 
+    _validate_wiring(nodes, by_id, wired_in, errors, warnings)
+    _seen_access_warn: set[str] = set()
+
     for n in nodes:
         nid = str(n.get("id") or "")
         ntype = str(n.get("type") or "")
         props = n.get("props") or {}
         cfg = n.get("cfg") or {}
-        inputs = n.get("inputs") or []
+        inputs = n.get("inputs") or {}
 
         # 必选输入声明校验
         if ntype == "deviceOutput" and "trigger" not in inputs:
@@ -167,7 +300,17 @@ def _validate_gateway_graph(
             if urn and siid is not None:
                 if piid is not None:
                     ok, msg = spec.validate_property(urn, siid, piid, need_write=(ntype == "deviceOutput"))
-                    if not ok:
+                    if msg == "unknown_access":
+                        # 本地缓存没有可读写信息 → 不能断言「可写」，但要提醒（同设备同属性只说一次）
+                        wkey = f"{did}:{siid}.{piid}"
+                        if wkey not in _seen_access_warn:
+                            _seen_access_warn.add(wkey)
+                            warnings.append(
+                                f"无法确认「{dev.get('name', did) if dev else did}」的 {siid}.{piid} 是否可写"
+                                f"（本地缺少该设备的可读写信息）。如果这条自动化不生效，"
+                                f"多半是写到了只读属性上。"
+                            )
+                    elif not ok:
                         errors.append(f"节点 {nid} Spec 校验失败：{msg}")
                     if ntype == "deviceGet" and spec.is_enum_property(urn, siid, piid):
                         errors.append(f"节点 {nid} 使用 deviceGet 读取枚举属性 {siid}.{piid}（实测会恒返回 0），请改用 deviceInput")
@@ -280,6 +423,60 @@ def validate_plan(
 
     rules = learned_rules if learned_rules is not None else store.list_learned_rules(only_enabled=True)
     _check_learned_guards(plan, rules, dev_map, warnings, errors)
+
+    # 自反馈风险：同一条规则里「改了某设备 → 又用它当触发」，可能自己触发自己。
+    # 网关不会拦，但会形成无限循环（改了 → 触发 → 再改 → …）。
+    try:
+        bp2 = plan.get("blueprint") or {}
+        trig_pairs = set()
+        for t in bp2.get("triggers") or []:
+            if t.get("did") and t.get("siid") is not None and t.get("piid") is not None:
+                trig_pairs.add((str(t["did"]), int(t["siid"]), int(t["piid"])))
+        for a in bp2.get("actions") or []:
+            if a.get("kind", "device_prop") != "device_prop":
+                continue
+            did_a = str(a.get("did") or "")
+            d_a = dev_map.get(did_a) or {}
+            hints = d_a.get("spec_hints") or {}
+            # 动作里没写明 siid/piid 时，编译器会按设备默认值补齐 ——
+            # 这里也要用同一套默认值，否则「触发和动作其实是同一属性」永远比不出来。
+            siid_a = a.get("siid")
+            piid_a = a.get("piid")
+            if siid_a is None or piid_a is None:
+                siid_a = hints.get("power_siid") or hints.get("control_siid")
+                piid_a = hints.get("power_piid") or hints.get("control_piid")
+            if siid_a is None or piid_a is None:
+                continue
+            key = (did_a, int(siid_a), int(piid_a))
+            if key in trig_pairs:
+                d = dev_map.get(key[0]) or {}
+                warnings.append(
+                    f"「{d.get('name', key[0])}」既是这条自动化的触发条件、又是它的执行动作"
+                    f"（同一个属性 {key[1]}.{key[2]}）。可能形成「改了就触发、触发又去改」的自我循环，"
+                    f"建议换一个触发条件，或确认不会互相触发。"
+                )
+    except Exception as exc:  # noqa: BLE001
+        warnings.append(f"自我循环检查未完成：{exc}")
+
+    # 用户指定的执行位置如果实现不了，必须**明确报错**，不能静默改成别的位置。
+    # 实测过的坑：强制「仅中枢本地」但又要求小爱播报，播报节点被塞进网关图里，
+    # 网关根本播不了，这条自动化会静默失效 —— 而校验器当时直接放行。
+    try:
+        from .blueprint import AutomationSpec, unsatisfiable_reasons
+        bp = plan.get("blueprint") or {}
+        if bp:
+            reasons = unsatisfiable_reasons(AutomationSpec.from_dict(bp), home_profile)
+            from .blueprint import placement_caveats
+            for cav in placement_caveats(AutomationSpec.from_dict(bp), home_profile):
+                warnings.append(cav)
+            if reasons:
+                where = "仅中枢本地" if bp.get("preferred_placement") == "gateway_only" else "仅米家云端"
+                errors.append(
+                    f"你选的执行位置「{where}」做不了这条自动化：" + "；".join(reasons)
+                    + "。请改成「智能推荐」（让系统自己选），或者去掉做不到的那部分。"
+                )
+    except Exception as exc:  # noqa: BLE001
+        warnings.append(f"执行位置检查未完成：{exc}")
 
     # 设备实情检查：型号级的硬事实（不上报的设备、分钟档枚举、电池设备等）。
     # 这一层是「spec 校验查不到、但真机会踩」的部分，见 app/device_facts.py。

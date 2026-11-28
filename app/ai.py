@@ -20,6 +20,149 @@ class AIError(Exception):
     pass
 
 
+def _balanced_json(text: str) -> list[str]:
+    """从一段文本里抠出所有**括号配平**的 JSON 对象片段。
+
+    不用正则匹配 ```块：实测模型会先给一个 ```json 块、后面又续一段裸 JSON，
+    正则只取第一块 → `Extra data: line 22 column 1`。这里改成扫描器：
+    从每个 `{` 开始做深度计数（跳过字符串内的括号），配平即是一个候选。
+    """
+    out: list[str] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        if text[i] != "{":
+            i += 1
+            continue
+        depth = 0
+        in_str = False
+        esc = False
+        start = i
+        j = i
+        while j < n:
+            c = text[j]
+            if in_str:
+                if esc:
+                    esc = False
+                elif c == "\\":
+                    esc = True
+                elif c == '"':
+                    in_str = False
+            else:
+                if c == '"':
+                    in_str = True
+                elif c == "{":
+                    depth += 1
+                elif c == "}":
+                    depth -= 1
+                    if depth == 0:
+                        out.append(text[start:j + 1])
+                        break
+            j += 1
+        i = (j + 1) if depth == 0 and j > start else i + 1
+    return out
+
+
+def _repair_truncated(text: str) -> str | None:
+    """尝试修补被截断的 JSON（模型撞到 max_tokens 时会吐半截）。
+
+    只做最小修补：补齐未闭合的字符串引号、并把括号按栈补全。
+    修不回来就返回 None，让上层给用户一句人话。
+    """
+    s = text.strip()
+    if not s.startswith("{"):
+        return None
+    stack: list[str] = []
+    in_str = False
+    esc = False
+    for c in s:
+        if in_str:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+            continue
+        if c == '"':
+            in_str = True
+        elif c in "{[":
+            stack.append(c)
+        elif c in "}]":
+            if stack and ((c == "}" and stack[-1] == "{") or (c == "]" and stack[-1] == "[")):
+                stack.pop()
+            else:
+                return None
+    if in_str:
+        # 结尾停在字符串中间：先把引号闭上
+        if s.endswith("\\"):
+            s = s[:-1]
+        s += '"'
+    # 去掉可能残留的尾逗号，再按栈补全括号
+    s = re.sub(r",\s*$", "", s.rstrip())
+    for opener in reversed(stack):
+        s += "}" if opener == "{" else "]"
+    return s
+
+
+def extract_json_object(raw: str) -> dict[str, Any] | None:
+    """从模型输出里稳定地取出一个 JSON 对象。
+
+    顺序：① 所有配平片段里挑像「方案」的那个 → ② 去掉围栏再试 →
+    ③ 修补截断再试。全失败返回 None（由调用方给用户人话提示）。
+    """
+    text = str(raw or "")
+    if not text.strip():
+        return None
+
+    cands = _balanced_json(text)
+    # 优先挑带 status/spec/blueprint 键的（这才是我们要的结构）
+    def score(o: Any) -> int:
+        if not isinstance(o, dict):
+            return -1
+        s = 0
+        if "status" in o:
+            s += 3
+        if "spec" in o or "blueprint" in o:
+            s += 3
+        if "triggers" in o or "actions" in o:
+            s += 2
+        return s
+
+    parsed: list[tuple[int, dict[str, Any]]] = []
+    for c in cands:
+        try:
+            o = json.loads(c)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(o, dict):
+            parsed.append((score(o), o))
+    if parsed:
+        parsed.sort(key=lambda x: x[0], reverse=True)
+        return parsed[0][1]
+
+    # 去掉 ``` 围栏后整体再试一次
+    nofence = re.sub(r"```(?:json)?", "", text).replace("```", "").strip()
+    try:
+        o = json.loads(nofence)
+        if isinstance(o, dict):
+            return o
+    except json.JSONDecodeError:
+        pass
+
+    # 截断修补
+    for candidate in (nofence, text.strip()):
+        fixed = _repair_truncated(candidate)
+        if fixed:
+            try:
+                o = json.loads(fixed)
+                if isinstance(o, dict):
+                    return o
+            except json.JSONDecodeError:
+                continue
+    return None
+
+
 class AIClient:
     def __init__(self, override: dict[str, Any] | None = None) -> None:
         saved = config.load().get("ai") or {}
@@ -118,7 +261,7 @@ class AIClient:
                     chat_msgs = [{"role": m["role"], "content": m["content"]} for m in messages if m.get("role") != "system"]
                     payload: dict[str, Any] = {
                         "model": self.model,
-                        "max_tokens": 4096,
+                        "max_tokens": 8192,
                         "temperature": temperature,
                         "messages": chat_msgs,
                     }
@@ -179,16 +322,20 @@ class AIClient:
 
     async def complete_json(self, messages: list[dict[str, str]], *, temperature: float = 0.1) -> dict[str, Any]:
         raw = await self.complete(messages, temperature=temperature)
-        cleaned = raw.strip()
-        m = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned)
-        if m:
-            cleaned = m.group(1).strip()
-        try:
-            obj = json.loads(cleaned)
-        except json.JSONDecodeError as exc:
-            raise AIError(f"AI 未返回合法 JSON：{raw[:240]}") from exc
+        obj = extract_json_object(raw)
+        if obj is None:
+            # 报错里**只给模型输出的开头和结尾**，绝不把整段上下文糊给用户 ——
+            # 用户看到的是「AI 未返回合法 JSON: 185台设备...」这种满屏噪音，
+            # 完全不知道该怎么办。这里给出可操作的话。
+            head = (raw or "").strip()[:120].replace("\n", " ")
+            tail = (raw or "").strip()[-120:].replace("\n", " ")
+            raise AIError(
+                "AI 这次没有按格式返回方案（可能输出被截断了）。"
+                "请把需求说得更具体一点再试，或者一次只描述一个自动化。\n"
+                f"（模型输出开头：{head}… 结尾：…{tail}）"
+            )
         if not isinstance(obj, dict):
-            raise AIError("AI 返回 JSON 顶层必须是对象")
+            raise AIError("AI 返回的 JSON 顶层不是对象，无法解析成方案。请再试一次。")
         return obj
 
     async def test_connection(self) -> dict[str, Any]:

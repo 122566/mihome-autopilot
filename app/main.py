@@ -5,17 +5,20 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
+import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import Body, FastAPI, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import (
     __version__,
     ai as ai_mod,
+    capabilities,
     chat,
     chat_tools,
     compiler,
@@ -23,6 +26,7 @@ from . import (
     evolution,
     home_profile as hp_mod,
     inspector,
+    learning,
     planner,
     store,
     xiaomi_cloud,
@@ -37,6 +41,41 @@ logging.basicConfig(
 log = logging.getLogger("autopilot.main")
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+async def _retention_loop() -> None:
+    """定期清数据：备份/聊天/审计。启动后先跑一次，再每天一次。
+
+    为什么要在启动时先跑：容器 bind mount 场景下，如果只在「运行 24 小时后」跑，
+    一个频繁重启的容器可能永远轮不到清理，库会一直涨。
+    """
+    await asyncio.sleep(20)  # 让服务先站稳
+    while True:
+        try:
+            cfg = config.load()
+            ret = cfg.get("retention") or {}
+            if bool(ret.get("auto_prune", True)):
+                store.prune_backups(
+                    keep_per_target=int(ret.get("backup_keep_per_target", 20)),
+                    keep_days=int(ret.get("backup_keep_days", 90)),
+                )
+                store.clear_chat_history(keep_days=int(ret.get("chat_keep_days", 30)))
+                store.clear_audit_logs(keep_days=int(ret.get("audit_keep_days", 90)))
+                # 从用户的实际操作里学（删了/停了哪些 AI 建的规则）
+                try:
+                    res = learning.scan_user_feedback()
+                    if res.get("learned"):
+                        log.info("自动学到 %d 条新规则", len(res["learned"]))
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("学习扫描失败：%s", exc)
+                # 顺手把 WAL 收进主库（bind mount 上减少 I/O 错误概率）
+                ck = store.checkpoint()
+                log.info("数据保留清理已完成（checkpoint: %s）", ck.get("result") or ck.get("error"))
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:  # noqa: BLE001
+            log.warning("保留清理失败：%s", exc)
+        await asyncio.sleep(24 * 3600)
 
 
 async def _evolution_loop() -> None:
@@ -64,23 +103,73 @@ async def _evolution_loop() -> None:
 async def lifespan(_app: FastAPI):
     config.ensure_dirs()
     task = asyncio.create_task(_evolution_loop())
+    retention_task = asyncio.create_task(_retention_loop())
     try:
         yield
     finally:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+        retention_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await retention_task
         await chat.shutdown()
         await gw_manager().disconnect()
 
 
 app = FastAPI(title="MiHome AutoPilot", version=__version__, lifespan=lifespan)
+
+
+# ---------------------------------------------------------------- 访问口令（可选但强烈建议）
+# 这个服务能直接控制全屋设备。默认无口令时**只监听回环**才安全；
+# 一旦用 docker 映射到局域网，家里任何人（或连上你家 WiFi 的人）都能改你的自动化。
+# 设了 AUTOPILOT_TOKEN 就要求所有请求带口令：?k=xxx 或 Authorization: Bearer xxx。
+_ACCESS_TOKEN = os.environ.get("AUTOPILOT_TOKEN", "").strip()
+
+
+@app.middleware("http")
+async def _auth_guard(request: Request, call_next):
+    if not _ACCESS_TOKEN:
+        return await call_next(request)
+    path = request.url.path
+    # 静态资源与首页不拦（首页本身不含敏感数据；JS/CSS 无凭证）
+    if path.startswith("/static/") or path in ("/", "/healthz", "/api/healthz"):
+        return await call_next(request)
+    supplied = (
+        request.headers.get("authorization", "").removeprefix("Bearer ").strip()
+        or request.query_params.get("k", "").strip()
+    )
+    if not secrets.compare_digest(supplied, _ACCESS_TOKEN):
+        return JSONResponse({"detail": "缺少或错误的访问口令"}, status_code=401)
+    return await call_next(request)
+
+
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+def _asset_version() -> str:
+    """静态资源版本号 = 三个文件的 mtime 之和。
+
+    没有版本号时浏览器会一直用旧缓存，改完 CSS/JS 刷新也看不到效果，
+    每次都以为「改失败了」。带上 ?v= 就自动失效。
+    """
+    total = 0
+    for f in ("app.js", "style.css", "index.html"):
+        try:
+            total += int((STATIC_DIR / f).stat().st_mtime)
+        except OSError:
+            pass
+    return str(total or 1)
 
 
 @app.get("/")
 def index():
-    return FileResponse(str(STATIC_DIR / "index.html"))
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    v = _asset_version()
+    # 给 js/css 打上版本号，并在响应头禁用缓存，避免改了看不到效果
+    html = html.replace('/static/app.js"', f'/static/app.js?v={v}"')
+    html = html.replace('/static/style.css"', f'/static/style.css?v={v}"')
+    return HTMLResponse(html, headers={"Cache-Control": "no-store, must-revalidate"})
 
 
 @app.get("/healthz")
@@ -144,13 +233,21 @@ def xiaomi_hubs():
 @app.post("/api/gateway/connect")
 async def gateway_connect(payload: dict = Body(default={})):
     try:
+        try:
+            port = int(payload.get("port") or 80)
+        except (TypeError, ValueError):
+            raise HTTPException(400, "端口必须是一个数字（如 80）") from None
+        if not (1 <= port <= 65535):
+            raise HTTPException(400, "端口超出范围（1-65535）")
         res = await gw_manager().connect(
             hub_did=str(payload.get("hub_did") or ""),
             host=str(payload.get("host") or ""),
-            port=int(payload.get("port") or 80),
+            port=port,
             passcode=str(payload.get("passcode") or ""),
         )
         return res
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -218,15 +315,24 @@ def home_calibrate(payload: dict = Body(...)):
             cal[k] = payload[k]
     store.save_calibration(did, cal)
 
+    # ⚠️ 这里**不能**重新 build_home_profile。
+    # build_home_profile 吃的是「原始网关/云端设备」（字段是 roomName / isOnline），
+    # 而 profile 里存的已经是归一化后的（room / online）。
+    # 早期实现把画像设备当原始设备回灌，结果每点一次校准就把画像写坏一次：
+    #   中枢设备房间全变「未分配房间」，仅云端设备全部变离线，而且被持久化覆盖。
+    # 校准只是给某台设备补 role/spec_hints，直接改画像里那一台就行。
     profile = store.get_home_profile()
     if profile:
-        gw_map = {d["did"]: d for d in profile.get("devices") or [] if d.get("in_gateway")}
-        cloud_list = [d for d in profile.get("devices") or [] if d.get("in_cloud")]
-        profile = hp_mod.build_home_profile(
-            home_id=profile["home_id"],
-            home_name=profile["home_name"],
-            gateway_devices=gw_map,
-            cloud_devices=cloud_list,
+        for dev in profile.get("devices") or []:
+            if str(dev.get("did")) == did:
+                if "role" in cal:
+                    dev["role"] = cal["role"]
+                if "spec_hints" in cal:
+                    dev["spec_hints"] = cal["spec_hints"]
+                dev["calibrated"] = True
+                break
+        store.save_home_profile(
+            profile.get("home_id") or "", profile.get("home_name") or "我的家", profile
         )
     return {"ok": True, "did": did, "calibration": cal, "profile": profile}
 
@@ -409,7 +515,10 @@ def config_get():
 
 @app.post("/api/config")
 def config_save(payload: dict = Body(...)):
-    saved = config.save(payload)
+    try:
+        saved = config.save(payload, from_api=True)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     return config.public_view(saved)
 
 
@@ -507,12 +616,17 @@ async def overview_automations():
                 for sc in await asyncio.to_thread(xiaomi_cloud.scene_list, home_id):
                     sid = str(sc.get("scene_id") or "")
                     name = str(sc.get("name") or sid)
+                    kinds = xiaomi_cloud.scene_trigger_kinds(sc)
+                    category = xiaomi_cloud.scene_category(sc)
                     mh_items.append({
                         "id": sid,
                         "source": "mihome",
                         "name": name,
                         "enable": bool(sc.get("enable", True)),
                         "is_managed": bool(prefix and name.startswith(prefix)),
+                        # 场景不等于是自动化：碰碰贴(NFC)/手动/定时 要能分辨出来
+                        "category": category,
+                        "trigger_kinds": kinds,
                     })
         except Exception as exc:
             log.warning("Overview mihome list failed: %s", exc)
@@ -587,11 +701,15 @@ def _job_sse(job: chat.ChatJob, replay: bool = False) -> StreamingResponse:
         # 代价是那段 token 在快照和队列里各有一份，所以按长度差把队列里那份剪掉
         # （token 是严格顺序追加的，长度差就是重复的字符数）。
         q = job.subscribe()
-        base = len(job.text)
+        # ⚠️ 基准必须在 yield 完 replay **之后**取。
+        # 原来写成 `base = len(job.text)` 紧跟在 subscribe 后面，
+        # 而 replay 的正文是在这之后才 yield 出去的 → `dup = len(job.text) - base` 结构上恒为 0，
+        # 注释说的「按长度差剪掉重复 token」从来没生效过，续接时正文会重复一小段。
+        snap = len(job.text)
         dup = 0
         try:
             if replay:
-                dup = len(job.text) - base
+                dup = len(job.text) - snap
             while True:
                 try:
                     ev = await asyncio.wait_for(q.get(), timeout=20)
@@ -622,19 +740,43 @@ def _job_sse(job: chat.ChatJob, replay: bool = False) -> StreamingResponse:
     )
 
 
+# 图片上限：太大既拖慢上传，也容易超模型上下文
+_MAX_IMAGE_BYTES = 4 * 1024 * 1024
+_MAX_IMAGES = 4
+_ALLOWED_IMAGE_MIME = ("image/png", "image/jpeg", "image/webp", "image/gif")
+
+
 @app.post("/api/chat")
 async def chat_send(payload: dict = Body(...)):
     question = str(payload.get("message") or "").strip()
-    if not question:
+    images = payload.get("images") or []
+    if not question and not images:
         raise HTTPException(400, "请先输入你想问的内容")
     if len(question) > 4000:
         raise HTTPException(400, "这条消息太长了，请精简后再发")
+    if not isinstance(images, list):
+        raise HTTPException(400, "图片格式不对")
+    if len(images) > _MAX_IMAGES:
+        raise HTTPException(400, f"一次最多带 {_MAX_IMAGES} 张图")
+    cleaned: list[str] = []
+    for i, img in enumerate(images):
+        s_img = str(img or "")
+        if not s_img.startswith("data:"):
+            raise HTTPException(400, f"第 {i+1} 张图的格式不对（应是 data:image/...;base64,...）")
+        head, _, b64 = s_img.partition(",")
+        mime = head[5:].split(";")[0].strip().lower()
+        if mime not in _ALLOWED_IMAGE_MIME:
+            raise HTTPException(400, f"第 {i+1} 张图类型不支持（只收 PNG / JPG / WebP / GIF）")
+        # base64 长度 ≈ 原始字节 * 4/3
+        if len(b64) * 3 // 4 > _MAX_IMAGE_BYTES:
+            raise HTTPException(400, f"第 {i+1} 张图太大了（上限 4MB）")
+        cleaned.append(s_img)
     try:
         chat.ChatAI().require_key()
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(400, str(exc)) from exc
     store.chat_add("user", question)
-    job = chat.start_job(question)
+    job = chat.start_job(question, images=cleaned)
     return _job_sse(job)
 
 
@@ -692,7 +834,14 @@ async def chat_pending_confirm(payload: dict = Body(...)):
     聊天里的 AI 永远只能提议，不能直接改网关。这样即使模型理解错了，
     用户也总是在「真正发生之前」看到并确认。
     """
-    act = payload.get("action") or {}
+    # ⚠️ 绝不采信前端回传的整包 action：任何人都能构造一份自己编的 plan 直接落库。
+    # 必须凭服务端签发的 confirm_token 取回当时生成的那份，且一次性、30 分钟过期。
+    claimed = payload.get("action")
+    token = str(payload.get("confirm_token") or (claimed or {}).get("confirm_token") or "")
+    try:
+        act = chat_tools.take_pending(token, claimed if isinstance(claimed, dict) else None)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     if not isinstance(act, dict):
         raise HTTPException(400, "缺少待确认动作")
     kind = str(act.get("kind") or "")
@@ -720,8 +869,229 @@ async def chat_pending_confirm(payload: dict = Body(...)):
             res = await planner.toggle_managed(mid, bool(act.get("enable")))
         except (ValueError, xiaomi_cloud.CloudError) as exc:
             raise HTTPException(400, str(exc)) from exc
-        store.add_audit_log("chat", "toggle_managed", "managed", mid, {"reason": act.get("reason", "")})
+        store.add_audit_log(
+            "chat", "toggle_managed", "managed", mid,
+            {"reason": act.get("reason", ""), "enable": bool(act.get("enable"))},
+        )
         chat_tools.invalidate_log_cache()
         return {"ok": True, "result": res, "message": "已" + ("启用" if act.get("enable") else "停用")}
 
     raise HTTPException(400, f"不认识的待确认动作：{kind}")
+
+
+# ---------------------------------------------------------------- 可视化编排的能力目录
+@app.get("/api/builder/catalog")
+def builder_catalog():
+    """给「免 AI 可视化编排」用的设备能力清单。
+
+    前端拿这个渲染「选设备 → 选动作」的可视化界面，
+    不需要让用户看到 siid/piid（普通人看不懂，也填不对）。
+    """
+    profile = store.get_home_profile()
+    if not profile:
+        return {"ready": False, "message": "还没扫描设备，请先到「设备与网关」页扫描全屋设备。",
+                "trigger_devices": [], "action_devices": [], "virtual_triggers": []}
+    try:
+        cat = capabilities.build_catalog(profile)
+    except Exception as exc:  # noqa: BLE001
+        log.exception("构建设备能力目录失败")
+        raise HTTPException(500, f"构建设备目录失败：{exc}") from exc
+    return {"ready": True, "home_name": profile.get("home_name"), **cat}
+
+
+# ---------------------------------------------------------------- 数据维护（备份保留 / 清理）
+@app.get("/api/maintenance/backups")
+def maintenance_backups():
+    """备份库现状 + 当前保留策略。让用户能确认「我要回滚的那份还在不在」。"""
+    cfg = config.load()
+    ret = (cfg.get("retention") or {})
+    return {
+        "stats": store.backup_stats(),
+        "policy": {
+            "keep_newest_per_target": int(ret.get("backup_keep_per_target", 20)),
+            "older_than_days": int(ret.get("backup_keep_days", 90)),
+        },
+        "note": "清理时**每个自动化都会保留最新若干份**，只删「又老又超量」的，保证永远有得回滚。",
+    }
+
+
+@app.post("/api/maintenance/prune")
+def maintenance_prune(payload: dict = Body(default={})):
+    """手动触发清理。默认按配置里的保留策略。"""
+    cfg = config.load()
+    ret = (cfg.get("retention") or {})
+    keep_n = int(payload.get("keep_per_target") or ret.get("backup_keep_per_target", 20))
+    keep_d = int(payload.get("keep_days") or ret.get("backup_keep_days", 90))
+    out: dict[str, Any] = {"backups": store.prune_backups(keep_per_target=keep_n, keep_days=keep_d)}
+    if payload.get("chat", True):
+        out["chat"] = store.clear_chat_history(keep_days=int(payload.get("chat_days") or ret.get("chat_keep_days", 30)))
+    if payload.get("audit", True):
+        out["audit"] = store.clear_audit_logs(keep_days=int(payload.get("audit_days") or ret.get("audit_keep_days", 90)))
+    store.add_audit_log("user", "prune", "maintenance", "", out)
+    return {"ok": True, **out}
+
+
+# ---------------------------------------------------------------- 健康检查（人话版）
+@app.get("/api/health/overview")
+async def health_overview():
+    """把「L1/L2/L3」翻译成普通人能看懂的健康报告。
+
+    设计原则：**先给结论，再给证据，最后给下一步**。
+    不要甩一堆 trigger_count / error_count 让用户自己判断。
+    """
+    profile = store.get_home_profile() or {}
+    devs = profile.get("devices") or []
+    dev_map = {str(d.get("did")): d for d in devs}
+
+    offline = [
+        {"name": d.get("name"), "room": d.get("room_name"), "did": d.get("did")}
+        for d in devs
+        if not d.get("online") and not _is_battery_like(d)
+    ]
+
+    # 自动化运行情况（来自 verification_tasks）
+    managed = {m["id"]: m for m in store.list_managed_automations()}
+    runtime = []
+    for v in store.list_verifications():
+        m = managed.get(v["managed_id"])
+        if not m:
+            continue
+        status_map = {
+            "healthy": ("正常", "ok"),
+            "watching": ("还在观察", "muted"),
+            "attention": ("有点问题", "warn"),
+            "cloud_active": ("云端运行", "muted"),
+        }
+        label, cls = status_map.get(v["status"], (v["status"], "muted"))
+        runtime.append({
+            "id": m["id"],
+            "name": m["name"],
+            "status": v["status"],
+            "status_label": label,
+            "status_class": cls,
+            "trigger_count": v["trigger_count"],
+            "error_count": v["error_count"],
+            "summary": v["summary"],
+            "enabled": m["enabled"],
+        })
+
+    # 设备实测事实（下发超时等）
+    facts = [f for f in store.list_device_facts() if f.get("timeout_count") or f.get("offline_count")]
+    facts_out = []
+    for f in facts:
+        d = dev_map.get(str(f["did"])) or {}
+        facts_out.append({
+            "did": f["did"],
+            "name": d.get("name") or f.get("name") or f["did"],
+            "room": d.get("room_name") or "",
+            "timeout_count": f["timeout_count"],
+            "offline_count": f["offline_count"],
+            "needs_retry": bool(f.get("needs_retry_verify")),
+            "advice": (
+                "这台设备经常收不到指令，建议检查信号或换个位置"
+                if f.get("timeout_count") else "这台设备偶尔离线"
+            ),
+        })
+
+    proposals = [p for p in store.list_proposals("open")]
+
+    # ---- 汇总结论（这一段是给用户看的第一句话）----
+    problems: list[str] = []
+    if proposals:
+        problems.append(f"{len(proposals)} 条优化建议待你决定")
+    bad_runtime = [r for r in runtime if r["status"] == "attention"]
+    if bad_runtime:
+        problems.append(f"{len(bad_runtime)} 条自动化在报错或可能误关")
+    if facts_out:
+        problems.append(f"{len(facts_out)} 台设备下发不稳定")
+    # ⚠️ 「设备离线」不直接算问题。
+    # 实测这家 38 台市电设备离线，但绝大多数是「平时不用就断电」的灯泡/加湿器/足浴盆，
+    # 把它们当首页头号告警会天天报、报到用户麻木。
+    # 只有当「离线设备被某条启用的自动化当作触发源」时才是真问题 —— 那条自动化永远不会触发。
+    orphan_triggers = _offline_devices_in_use(offline, managed)
+    if orphan_triggers:
+        problems.append(f"{len(orphan_triggers)} 条自动化的触发设备现在离线，它们不会触发")
+
+    if not problems:
+        verdict = "一切正常"
+        detail = "所有自动化都在正常跑，没有发现需要你处理的问题。"
+        level = "ok"
+    elif len(problems) <= 2:
+        verdict = "有几点需要看一下"
+        detail = "；".join(problems) + "。详情见下面。"
+        level = "warn"
+    else:
+        verdict = "有几个问题建议尽快处理"
+        detail = "；".join(problems) + "。"
+        level = "danger"
+
+    return {
+        "verdict": verdict,
+        "detail": detail,
+        "level": level,
+        "counts": {
+            "managed": len(managed),
+            "runtime_checked": len(runtime),
+            "problems": len(problems),
+            "offline_devices": len(offline),
+            "device_issues": len(facts_out),
+            "open_proposals": len(proposals),
+        },
+        "offline_devices": offline[:20],
+        "runtime": runtime,
+        "device_facts": facts_out[:20],
+        "proposals": proposals,
+        "log_window": "基于网关最近一页日志（约数小时～一天，取决于设备活跃度）",
+    }
+
+
+def _offline_devices_in_use(offline: list[dict[str, Any]], managed: dict[str, Any]) -> list[dict[str, Any]]:
+    """找出「离线但仍被启用中的自动化当触发源」的设备 —— 这才是真问题。"""
+    off_dids = {str(d.get("did")) for d in offline}
+    if not off_dids:
+        return []
+    hits: list[dict[str, Any]] = []
+    for m in managed.values():
+        if not m.get("enabled"):
+            continue
+        bp = m.get("blueprint") or {}
+        for t in bp.get("triggers") or []:
+            did = str(t.get("did") or "")
+            if did in off_dids:
+                hits.append({"automation": m.get("name"), "did": did})
+                break
+    return hits
+
+
+def _is_battery_like(d: dict[str, Any]) -> bool:
+    """电池类设备（无线开关/门窗磁/温湿度计）长期离线是常态，不该报故障。"""
+    try:
+        from . import device_facts as df
+        return df.is_battery(str(d.get("model") or ""))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+# ---------------------------------------------------------------- 学习（从用户实际操作里学）
+@app.post("/api/learning/scan")
+def learning_scan(payload: dict = Body(default={})):
+    """扫描用户对 AI 产出的反应，提炼成规则。
+
+    只学「系统真能观测到」的信号：用户删掉/停用了 AI 建的规则。
+    不碰用户手建的自动化，也不假装能读心。
+    """
+    try:
+        res = learning.scan_user_feedback(min_evidence=int(payload.get("min_evidence") or 1))
+    except Exception as exc:  # noqa: BLE001
+        log.exception("学习扫描失败")
+        raise HTTPException(500, f"学习扫描失败：{exc}") from exc
+    return {"ok": True, **res}
+
+
+@app.get("/api/learning/rules")
+def learning_rules():
+    """看系统学到了什么（区分「自动学到」和「你自己写的」）。"""
+    items = store.list_learned_rules(only_enabled=False)
+    for r in items:
+        r["auto"] = r.get("source") == "auto_learn"
+    return {"items": items, "auto_count": sum(1 for r in items if r["auto"])}

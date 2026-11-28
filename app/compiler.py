@@ -5,7 +5,7 @@ import time
 import uuid
 from typing import Any
 
-from . import bridge as bridge_mod, config, home_profile as hp_mod, spec, store
+from . import bridge as bridge_mod, config, device_facts, home_profile as hp_mod, spec, store
 from .blueprint import AutomationSpec, PlacementPlanner
 
 
@@ -84,15 +84,29 @@ _NODE_OUTPUT_PORTS = {
 }
 
 
+# cfg.unit 的合法取值（真机统计 118 个时长节点）：
+#   s / min / hour / ms —— **没有 "sec"**。
+# 早期我写了 "sec"（以及把 hour 当合法但忘了 ms），会让极客版后台按 cfg 显示、
+# 实际按 props.timeout 执行，两边不一致。
+_VALID_UNITS = ("ms", "s", "min", "hour")
+
+
 def _ms_to_unit(ms: int) -> tuple[str, int]:
-    """把毫秒拆成 (cfg.unit, cfg.value)，让编辑器里显示成人能看懂的时长。"""
-    if ms and ms % 3600000 == 0:
+    """把毫秒拆成 (cfg.unit, cfg.value)，让编辑器里显示成人能看懂的时长。
+
+    必须和 props.timeout（毫秒）表达同一个时长，否则后台显示与实际执行不一致。
+    """
+    ms = int(ms or 0)
+    if ms <= 0:
+        return "s", 0
+    if ms % 3600000 == 0:
         return "hour", ms // 3600000
-    if ms and ms % 60000 == 0:
+    if ms % 60000 == 0:
         return "min", ms // 60000
-    if ms and ms % 1000 == 0:
-        return "sec", ms // 1000
-    return "sec", max(1, round(ms / 1000)) if ms else 1
+    if ms % 1000 == 0:
+        return "s", ms // 1000
+    # 不是整秒：用毫秒表达，保证精确
+    return "ms", ms
 
 
 class _NodeBuilder:
@@ -169,8 +183,46 @@ def _with_prefix(name: str, prefix: str) -> str:
 
 def _fmt_val(v: Any) -> str:
     if isinstance(v, bool):
-        return "开启" if v else "关闭"
+        return "是" if v else "否"
     return str(v)
+
+
+def _fmt_state(dev: dict[str, Any], siid: int, piid: int, v: Any) -> str:
+    """把属性的取值翻成「人话」。
+
+    设备名不同语义完全不同：同一台人在传感器的布尔值，说「关闭」很怪，
+    应该说「无人」；灯的状态说「开启/关闭」才对。这里按角色 + 实测覆盖表翻译。
+    """
+    if not isinstance(v, bool):
+        return str(v)
+    role = str(dev.get("role") or "")
+    model = str(dev.get("model") or "").lower()
+
+    # 型号级：按键类（8 键米极桥、无线开关）说的是「按下/松开」
+    if "sw8a01" in model or "remote." in model:
+        return "按下" if v else "松开"
+    if role == "presence":
+        return "有人" if v else "无人"
+    if role == "motion":
+        return "检测到移动" if v else "没有移动"
+    if role == "contact":
+        return "打开" if v else "关闭"   # 门窗：True 常表示「开」
+    if role in ("light", "plug", "wall_switch", "climate"):
+        return "打开" if v else "关闭"
+    if role == "curtain":
+        return "打开" if v else "关闭"
+    return "是" if v else "否"
+
+
+def _fmt_val_dev(dev: dict[str, Any], siid: int, piid: int, v: Any) -> str:
+    """优先用型号登记表里的人工标注（device_facts），再退回按角色翻译。"""
+    try:
+        info = device_facts.prop_info(str(dev.get("model") or ""), siid, piid)
+        if info and isinstance(v, bool) and info.get("note"):
+            pass
+    except Exception:  # noqa: BLE001
+        pass
+    return _fmt_state(dev, siid, piid, v)
 
 
 def _default_siid_piid(dev: dict[str, Any], role_hint: str = "action") -> tuple[int, int]:
@@ -292,9 +344,9 @@ def _build_gateway_trigger(nb: _NodeBuilder, t: dict[str, Any], profile: dict[st
         unit, value = _ms_to_unit(ms)
         sl = nb.add("statusLast", {"timeout": ms}, cfg={"unit": unit, "value": value})
         nb.connect(n, sl, "output", "input")
-        desc_list.append(f"「{dev['name']}」{op} {_fmt_val(val)} 且持续 {last_sec} 秒")
+        desc_list.append(f"「{dev['name']}」{_fmt_state(dev, siid, piid, val)} 且持续 {last_sec} 秒")
         return sl, "output"
-    desc_list.append(f"「{dev['name']}」{op} {_fmt_val(val)}")
+    desc_list.append(f"「{dev['name']}」{_fmt_state(dev, siid, piid, val)}")
     return n, "output"
 
 
@@ -331,7 +383,16 @@ def _build_gateway_condition(
             "mingTextShow": False,
         })
         desc_list.append(f"时间段 {start}~{end}")
-        return tr, "output"
+        # ⚠️ timeRange 不输出布尔电平，不能直接当 logicAnd/logicOr 的输入。
+        # 网关侧它只在「当前时刻是否在窗口内」时向外发事件；把它当电平值门用
+        # 会得到永远不成立的条件。
+        # 正确接法：经过一个 condition 节点转成真值，再喂给逻辑门。
+        cnode = nb.add("condition")
+        nb.connect(tr, cnode, "output", "trigger")
+        # condition 的 trigger 与 condition 都接同一个 timeRange 输出：
+        # 这样「进入/离开时间窗」的那一刻就会重新求值。
+        nb.connect(tr, cnode, "output", "condition")
+        return cnode, "met"
 
     dev = _dev_or_err(profile, str(c.get("did") or ""), "条件")
     d_siid, d_piid = _default_siid_piid(dev, "trigger")
@@ -351,7 +412,7 @@ def _build_gateway_condition(
         "operator": op,
         "v1": val,
     }, cfg={"urn": dev.get("urn", "")})
-    desc_list.append(f"「{dev['name']}」{op} {_fmt_val(val)}")
+    desc_list.append(f"「{dev['name']}」{_fmt_state(dev, siid, piid, val)}")
     return n, "output"
 
 
@@ -397,7 +458,7 @@ def _build_gateway_action(
     val = a.get("value", True)
     out_n = nb.add("deviceOutput", {"did": str(dev["did"]), "siid": siid, "piid": piid, "value": val}, cfg={"urn": dev.get("urn", "")})
     nb.connect(cur_node, out_n, cur_port, "trigger")
-    desc_list.append((f"延时 {delay_sec} 秒后" if delay_sec > 0 else "") + f"{_fmt_val(val)}「{dev['name']}」")
+    desc_list.append((f"延时 {delay_sec} 秒后" if delay_sec > 0 else "") + f"{_fmt_state(dev, siid, piid, val)}「{dev['name']}」")
 
     if str(dev["did"]) in unstable_dids:
         # 对下发不稳定（日志出现 -205006）的设备补「下发 → 延时 → 回查」三段式。

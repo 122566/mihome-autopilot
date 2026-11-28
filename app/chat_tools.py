@@ -242,6 +242,60 @@ TOOL_SPECS: list[dict[str, Any]] = [
 
 
 # ---------------------------------------------------------------- 辅助
+# ---------------------------------------------------------------- 待确认动作的一次性令牌
+# 安全要点：`/api/chat/pending/confirm` 绝不能采信前端回传的整包 action ——
+# 否则任何人（或 DevTools 里改一下）都能提交一份自己编的 plan，直接落库。
+# 做法：生成 pending 时把「动作 + 内容摘要」登记到服务端，发一个随机 token 给前端；
+# 确认时凭 token 取回**服务端保存的那份**，前端传来的内容只用来比对摘要。
+import hashlib
+import hmac
+import secrets
+import threading
+
+_PENDING: dict[str, dict[str, Any]] = {}
+_PENDING_LOCK = threading.Lock()
+_PENDING_TTL = 30 * 60.0  # 30 分钟，够用户看完再点
+
+
+def _digest(obj: Any) -> str:
+    raw = json.dumps(obj, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def issue_pending(action: dict[str, Any]) -> dict[str, Any]:
+    """登记一个待确认动作，返回带 token 的副本给前端。"""
+    token = secrets.token_urlsafe(24)
+    now = time.time()
+    with _PENDING_LOCK:
+        # 顺手清过期
+        for k in [k for k, v in _PENDING.items() if now - v["at"] > _PENDING_TTL]:
+            _PENDING.pop(k, None)
+        _PENDING[token] = {"action": action, "at": now, "digest": _digest(action)}
+    return {**action, "confirm_token": token}
+
+
+def take_pending(token: str, claimed_action: dict[str, Any] | None = None) -> dict[str, Any]:
+    """凭 token 取回服务端保存的动作（一次性）。
+
+    若调用方也传了 action，会比对摘要：对不上说明前端被改过，直接拒绝。
+    """
+    token = str(token or "").strip()
+    if not token:
+        raise ValueError("缺少确认令牌，请重新生成方案")
+    now = time.time()
+    with _PENDING_LOCK:
+        rec = _PENDING.get(token)
+        if not rec:
+            raise ValueError("这个待确认方案已失效（可能已经执行过，或超过 30 分钟）。请重新生成。")
+        if now - rec["at"] > _PENDING_TTL:
+            _PENDING.pop(token, None)
+            raise ValueError("这个待确认方案已过期（超过 30 分钟）。请重新生成。")
+        if claimed_action is not None and _digest(claimed_action) != rec["digest"]:
+            raise ValueError("提交的方案内容与生成时不一致，已拒绝执行。请重新生成方案。")
+        _PENDING.pop(token, None)  # 一次性
+        return rec["action"]
+
+
 def _ok(**kw: Any) -> dict[str, Any]:
     return {"ok": True, **kw}
 
@@ -379,24 +433,57 @@ async def t_get_device_state(args: dict[str, Any]) -> dict[str, Any]:
         return _err(f"从米家云端读取「{dev.get('name')}」失败：{exc}")
 
     readings: list[dict[str, Any]] = []
+    now_ms = int(time.time() * 1000)
     for r in res or []:
         siid, piid = r.get("siid"), r.get("piid")
         val = r.get("value")
+        # 米家云端返回的 updateTime 是「这个值最后一次变化的时间」。
+        # 设备离线时拿到的是**最后已知值**，不带上时间的话 AI 会把三天前的
+        # 缓存当成「现在正开着」，结论就反了。
+        ut = r.get("updateTime") or r.get("update_time")
+        age_txt = ""
+        stale = False
+        try:
+            if ut:
+                ut = float(ut)
+                # 米家的 updateTime 是**秒**（10 位，实测 1795846527）。
+                # 大于 1e11 才当毫秒（JS 习惯），否则会算出「49 万小时前」。
+                ut_ms = ut * 1000.0 if ut < 1e11 else ut
+                age_min = max(0, int((int(time.time() * 1000) - ut_ms) / 60000))
+                stale = age_min >= 60
+                if age_min < 1:
+                    age_txt = "刚刚更新"
+                elif age_min < 120:
+                    age_txt = f"{age_min} 分钟前更新"
+                elif age_min < 2880:
+                    age_txt = f"{age_min // 60} 小时前更新"
+                else:
+                    age_txt = f"{age_min // 1440} 天前更新"
+        except (TypeError, ValueError):
+            pass
         readings.append({
             "siid_piid": f"{siid}.{piid}",
             "property": spec.prop_name(urn, siid, piid) or "",
             "value": val,
             "value_text": spec.value_name(urn, siid, piid, val) or "",
+            "updated": age_txt,
+            "stale": stale,
         })
     if not readings:
         return _err(
             f"米家云端没有返回「{dev.get('name')}」的属性值（可能设备离线，或该型号不支持这些属性）。"
         )
-    return _ok(
+    result = _ok(
         device={"did": dev.get("did"), "name": dev.get("name"), "room": dev.get("room_name"), "model": dev.get("model")},
         readings=readings,
         source="米家云端（网关不提供读属性接口）",
     )
+    if any(x.get("stale") for x in readings):
+        result["warning"] = (
+            "有一项以上的值是较久以前上报的（设备可能离线），"
+            "请把它当作「最后已知状态」而不是「现在的状态」，并在回答里说明。"
+        )
+    return result
 
 
 def _guess_props(dev: dict[str, Any], urn: str) -> list[dict[str, Any]]:
@@ -683,7 +770,7 @@ async def t_propose_automation(args: dict[str, Any]) -> dict[str, Any]:
 
     hs = plan.get("human_summary") or {}
     return _ok(
-        pending_action={
+        pending_action=issue_pending({
             "kind": "deploy_plan",
             "title": f"创建自动化「{plan['name']}」",
             "placement": plan["placement"],
@@ -693,7 +780,7 @@ async def t_propose_automation(args: dict[str, Any]) -> dict[str, Any]:
             "action": hs.get("action"),
             "warnings": val.get("warnings") or [],
             "plan": plan,
-        },
+        }),
         summary=hs,
     )
 
@@ -716,14 +803,14 @@ async def t_request_automation_toggle(args: dict[str, Any]) -> dict[str, Any]:
             "如果确实要动，请到「自动化」页手动操作。"
         )
     return _ok(
-        pending_action={
+        pending_action=issue_pending({
             "kind": "toggle",
             "managed_id": managed_item["id"],
             "gateway_gid": managed_item.get("gateway_gid"),
             "title": f"{'启用' if enable else '停用'}「{managed_item['name']}」",
             "enable": enable,
             "reason": reason,
-        }
+        })
     )
 
 

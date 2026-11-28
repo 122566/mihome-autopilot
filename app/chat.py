@@ -38,14 +38,14 @@ import re
 import time
 from typing import Any
 
-from . import chat_tools, config, device_facts, store
+from . import chat_tools, config, device_facts, learning, store
 from .chat_ai import ChatAI, ChatAIError
 from .gateway import manager as gw_manager
 
 log = logging.getLogger("autopilot.chat")
 
 # 最多几轮工具调用。留最后一轮强制收口。
-MAX_ROUNDS = 6
+MAX_ROUNDS = 10
 # 工具结果总字符预算：超了上游容易吐空流
 _TOOL_BUDGET_TOTAL = 12000
 # job 文本落库节流（秒）
@@ -183,6 +183,7 @@ def _system_prompt() -> str:
     dev_txt = "\n".join(dev_brief) if dev_brief else "（还没扫描设备）"
     # 型号级实情：只列这家人真实拥有的型号，避免无关噪音挤占上下文
     device_notes = device_facts.glossary_for_ai(prof) or "（暂无该家庭型号的专门注意事项）"
+    learned_ctx = learning.learned_context_for_ai(limit=10)
     pitfalls = device_facts.pitfalls_for_ai(limit=6)
 
     return f"""你是 MiHome AutoPilot 的家庭自动化助手。用户在用一个自建的小米智能家居管理台，
@@ -221,6 +222,8 @@ def _system_prompt() -> str:
 - 中枢网关：{'已连接 ' + gw['host'] if gw['connected'] else '未连接（查询类工具会失败，请提醒用户先连接）'}
 - 家庭：{prof.get('home_name', '未扫描')}，设备 {prof.get('device_count', 0)} 台，房间 {prof.get('room_count', 0)} 个
 - 托管前缀：{prefix}
+
+{learned_ctx}
 
 ## 设备清单（did 已给出，可直接用于工具参数）
 {dev_txt}
@@ -320,11 +323,12 @@ async def _chat_worker(job: ChatJob, messages: list[dict[str, Any]], ai: ChatAI)
                 messages.append({
                     "role": "user",
                     "content": (
-                        "【系统提示，不是用户发言】工具轮次已用完，本轮不再提供工具。"
+                        "【系统提示，不是用户发言】现在不能再调工具了（这一轮的查询额度到了）。"
                         "请直接用上面已经拿到的数据回答用户的问题：给结论和证据，"
                         "或者给出具体改法（改什么、影响谁、怎么回滚），"
                         "或者明确说明你查不到/改不了以及原因。"
-                        "不要写「我先查」「现在我要确认」这类过程叙述，不要以「我要去查…」结尾。"
+                        "**绝对不要对用户说「工具轮次用完」「额度到了」这种内部黑话** —— "
+                        "用户不知道也不关心这些。直接给结论就好。"
                     ),
                 })
 
@@ -379,6 +383,10 @@ async def _chat_worker(job: ChatJob, messages: list[dict[str, Any]], ai: ChatAI)
                 ],
             })
 
+            # 同一轮里模型常把同一个工具重复调（实测 `list_devices` 一轮调 3 次，
+            # 参数还一样）。重复执行既浪费时间又把上下文顶大，直接复用上次结果。
+            _seen: dict[str, dict[str, Any]] = {}
+
             # 工具结果裁剪额度按**本轮工具个数**动态分配。
             # 实测一次调 16 个工具时每个 clip 6000 能灌进 96K，直接把上游逼到空流。
             per_tool = max(800, min(4000, _TOOL_BUDGET_TOTAL // max(1, len(calls))))
@@ -389,7 +397,12 @@ async def _chat_worker(job: ChatJob, messages: list[dict[str, Any]], ai: ChatAI)
                         args = {}
                 except Exception:  # noqa: BLE001
                     args = {}
-                res = await chat_tools.run_tool(c["name"], args)
+                _sig = c["name"] + "|" + json.dumps(args, sort_keys=True, ensure_ascii=False)
+                if _sig in _seen:
+                    res = _seen[_sig]
+                else:
+                    res = await chat_tools.run_tool(c["name"], args)
+                    _seen[_sig] = res
                 item = {
                     "method": c["name"],
                     "params": args,
@@ -459,7 +472,7 @@ async def _chat_worker(job: ChatJob, messages: list[dict[str, Any]], ai: ChatAI)
 
 
 # ---------------------------------------------------------------- 对外接口
-def start_job(question: str) -> ChatJob:
+def start_job(question: str, images: list[str] | None = None) -> ChatJob:
     jid = store.chat_job_start(question)
     job = ChatJob(jid, question)
     _JOBS[jid] = job
@@ -468,7 +481,29 @@ def start_job(question: str) -> ChatJob:
     for r in store.chat_history(limit=20):
         if r["role"] in ("user", "assistant") and r.get("content"):
             messages.append({"role": r["role"], "content": r["content"]})
-    messages.append({"role": "user", "content": question})
+    # 多模态：有图片时用 OpenAI 的 content 数组格式。
+    # ⚠️ 不是所有模型都吃这个格式 —— 不支持视觉的模型会直接 400。
+    # 所以带图时把「看图」这件事写清楚，让模型知道该用它看到的画面。
+    # ⚠️ 调用方（/api/chat）已经先 store.chat_add("user", question) 落库，
+    # 而上面的 chat_history 读回来的最后一条**就是这次提问**。
+    # 早期实现再 append 一次，导致同一句话在模型上下文里出现两遍
+    # （实测 messages = ['system','user','user']），白白多花 token 也容易让模型困惑。
+    _last_is_this = bool(messages) and messages[-1].get("role") == "user" \
+        and str(messages[-1].get("content") or "").strip() == question
+    if images:
+        content: list[dict[str, Any]] = []
+        if question:
+            content.append({"type": "text", "text": question})
+        else:
+            content.append({"type": "text", "text": "看看这张图。"})
+        for img in images:
+            content.append({"type": "image_url", "image_url": {"url": img}})
+        if _last_is_this and not images:
+            pass
+        else:
+            messages.append({"role": "user", "content": content})
+    elif not _last_is_this:
+        messages.append({"role": "user", "content": question})
 
     job.task = asyncio.create_task(_chat_worker(job, messages, ChatAI()), name=f"chat-job-{jid}")
     return job
@@ -487,7 +522,23 @@ async def cancel_job(jid: int) -> bool:
 
 
 async def shutdown() -> None:
+    """关服时取消所有生成任务。
+
+    ⚠️ 必须 await 取消完成。原来只 cancel() 然后立刻 _JOBS.clear()，
+    `_chat_worker` 里 `except asyncio.CancelledError: job.finish("cancelled")`
+    大概率来不及跑 → chat_jobs 行永远停在 running，
+    下次开页面 /api/chat/jobs/latest?running=1 会接上一个死任务。
+    """
+    tasks = []
     for job in list(_JOBS.values()):
         if job.task and not job.task.done():
             job.task.cancel()
+            tasks.append(job.task)
+    if tasks:
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*tasks, return_exceptions=True), timeout=2.0
+            )
+        except asyncio.TimeoutError:
+            pass  # 兜底：2 秒还没收干净就别卡着关服
     _JOBS.clear()

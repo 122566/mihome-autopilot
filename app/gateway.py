@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import time
+from contextlib import suppress
 from typing import Any
 
 from .central_link import CentralLink, LinkError
@@ -28,6 +29,10 @@ class GatewayManager:
         self._hub_did = ""
         self._host = ""
         self._port = 80
+        # 自动重连
+        self._reconnect_task: asyncio.Task | None = None
+        self._manual_close = False
+        self._reconnect_attempt = 0
 
     def status(self) -> dict[str, Any]:
         is_conn = self._state == "connected" and self._link is not None and self._link.connected
@@ -41,7 +46,9 @@ class GatewayManager:
             "port": self._port,
         }
 
-    async def connect(self, *, hub_did: str = "", host: str = "", port: int = 80, passcode: str = "") -> dict[str, Any]:
+    async def connect(self, *, hub_did: str = "", host: str = "", port: int = 80, passcode: str = "",
+                      fresh_passcode: bool = False) -> dict[str, Any]:
+        self._manual_close = False
         async with self._lock:
             cfg = config.load()
             gw_cfg = cfg.get("gateway") or {}
@@ -60,7 +67,13 @@ class GatewayManager:
             if not passcode:
                 if not hub_did:
                     raise LinkError("自动获取登录码需要指定中枢网关 hub_did")
-                passcode = xiaomi_cloud.fetch_passcode(hub_did)
+                # fetch_passcode 是同步 httpx（云端 25s 超时）。直接在事件循环里调
+                # 会把 WS 保活、聊天 SSE、进化循环一起冻住，必须丢线程池。
+                # 自动重连必须强制取新码：断线后旧码必然已失效，
+                # 若被限流挡住会形成「退避越来越长但永远连不上」的死循环。
+                passcode = await asyncio.to_thread(
+                    xiaomi_cloud.fetch_passcode, hub_did, force=fresh_passcode
+                )
 
             await self.disconnect_locked()
             self._state = "connecting"
@@ -74,6 +87,11 @@ class GatewayManager:
                     if self._link is _cand:
                         self._state = "disconnected"
                         self._detail = f"中枢连接已断开：{_reason}" if _reason else "中枢连接已断开"
+                        # 断线自动重连：网关对空闲 TCP 约 60 秒就发 FIN，
+                        # 不自动重连的话进化循环、聊天、诊断全部静默停摆，
+                        # 用户得自己发现「哦，掉了」再手动点。
+                        if not self._manual_close:
+                            self._schedule_reconnect()
 
                 cand.on_disconnect = _on_disc
                 try:
@@ -109,6 +127,49 @@ class GatewayManager:
             config.save({"gateway": {"hub_did": hub_did, "host": host, "port": port}})
             return self.status()
 
+    def _schedule_reconnect(self) -> None:
+        """排一个后台重连任务（指数退避）。"""
+        if self._reconnect_task and not self._reconnect_task.done():
+            return
+        cfg = config.load()
+        if not bool((cfg.get("gateway") or {}).get("auto_reconnect", True)):
+            return
+        self._reconnect_task = asyncio.create_task(self._reconnect_loop(), name="gw-reconnect")
+
+    async def _reconnect_loop(self) -> None:
+        """断线后按指数退避自动重连。
+
+        ⚠️ 关键约束：网关的 6 位登录码是**一次性**的，断了必须重新向云端要。
+        所以自动重连的前提是「米家已登录」——没登录时只能提示用户手动扫码，
+        盲目重试只会把云端接口打爆（还会让新码把旧码顶掉）。
+        """
+        while not self._manual_close and self._state != "connected":
+            self._reconnect_attempt += 1
+            delay = min(60.0, 3.0 * (2 ** min(self._reconnect_attempt - 1, 4)))
+            self._detail = f"连接已断开，{int(delay)} 秒后自动重连（第 {self._reconnect_attempt} 次）"
+            log.info("网关断线，%ss 后尝试第 %d 次重连", int(delay), self._reconnect_attempt)
+            await asyncio.sleep(delay)
+            if self._manual_close or self._state == "connected":
+                return
+            if not xiaomi_cloud.logged_in():
+                self._detail = "连接已断开，且米家未登录，无法自动重连。请到「设备与网关」重新扫码连接。"
+                log.warning("自动重连中止：米家未登录")
+                return
+            if self._reconnect_attempt > 8:
+                self._detail = "多次自动重连都失败，请到「设备与网关」手动点「重新连接」。"
+                log.warning("自动重连放弃（已试 %d 次）", self._reconnect_attempt)
+                return
+            try:
+                await self.connect(
+                    hub_did=self._hub_did, host=self._host, port=self._port, fresh_passcode=True
+                )
+                if self._state == "connected":
+                    self._reconnect_attempt = 0
+                    log.info("网关自动重连成功")
+                    return
+            except Exception as exc:  # noqa: BLE001
+                log.warning("自动重连失败：%s", exc)
+
     async def disconnect_locked(self) -> None:
         if self._link is not None:
             try:
@@ -120,6 +181,13 @@ class GatewayManager:
         self._detail = "已断开"
 
     async def disconnect(self) -> None:
+        """手动断开：要显式关掉自动重连，否则用户点「断开」后它又自己连回来。"""
+        self._manual_close = True
+        task, self._reconnect_task = self._reconnect_task, None
+        if task and not task.done():
+            task.cancel()
+            with suppress(asyncio.CancelledError, Exception):
+                await task
         async with self._lock:
             await self.disconnect_locked()
 
@@ -259,11 +327,30 @@ class GatewayManager:
         managed_id: str = "",
         reason: str = "update",
         allow_unmanaged: bool = False,
+        base_hash: str = "",
+        allow_diverged: bool = False,
     ) -> dict[str, Any]:
+        """更新一条已存在的自动化。
+
+        `base_hash` 是「我取材时网关那张图长什么样」。写入前会重取一次现状比对：
+        不一致说明**取材之后用户自己在极客版后台改过**，此时直接覆盖会静默抹掉
+        用户的改动 —— 这是绝不能接受的（用户手建的规则优先）。
+        默认抛错拒绝，调用方确认要覆盖时传 `allow_diverged=True`。
+        """
         old_graph = await self.get_graph(gid)
         old_cfg = next((x for x in await self.get_graph_list() if str(x.get("id")) == str(gid)), None)
         old_name = str(((old_cfg or {}).get("userData") or {}).get("name") or name)
         self._check_managed_graph(gid, old_name, allow_unmanaged=allow_unmanaged)
+
+        # ---- 版本基线比对：防止覆盖用户在这期间的手工改动 ----
+        cur_hash = _sha(old_graph.get("nodes") or [])
+        if base_hash and not allow_diverged and base_hash != cur_hash:
+            raise LinkError(
+                f"拒绝写入：自动化「{old_name}」在你打开它之后已被修改过"
+                f"（网关现状 {cur_hash} ≠ 取材时 {base_hash}）。"
+                f"为免覆盖你的手工改动，本次不执行。请刷新页面重新编辑。"
+            )
+
         backup_id = store.create_backup(
             "gateway_graph",
             gid,

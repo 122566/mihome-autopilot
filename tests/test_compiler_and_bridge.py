@@ -151,3 +151,35 @@ def test_compiled_nodes_pass_gateway_shape():
         dt = (n.get("props") or {}).get("dtype")
         if dt is not None:
             assert dt in ("boolean", "int", "float")
+
+
+def test_duration_unit_uses_gateway_vocabulary():
+    """cfg.unit 只能用 ms/s/min/hour —— 不能是 "sec"。
+
+    真机统计 118 个时长节点，只有 ms/s/min/hour；写 "sec" 会让极客版后台
+    按 cfg 显示、实际按 props.timeout 执行，两边对不上。
+    """
+    from app import compiler
+    from app.blueprint import AutomationSpec
+
+    prof = {
+        "home_id": "h1", "hubs": [{"did": "9000"}],
+        "devices": [
+            {"did": "101", "name": "灯", "role": "light", "urn": "", "in_gateway": True,
+             "online": True, "spec_hints": {"power_siid": 2, "power_piid": 1}},
+        ],
+    }
+    plan = compiler.compile_spec(
+        AutomationSpec.from_dict({
+            "name": "延时测试",
+            "triggers": [{"kind": "schedule", "time_hhmm": "08:00"}],
+            "actions": [{"kind": "device_prop", "did": "101", "siid": 2, "piid": 1,
+                         "value": False, "delay_sec": 90}],
+        }),
+        prof,
+    )
+    for n in plan["gateway_graph"]["nodes"]:
+        if n["type"] in ("delay", "statusLast", "loop", "eventSequence"):
+            unit = (n.get("cfg") or {}).get("unit")
+            assert unit in ("ms", "s", "min", "hour"), f"{n['id']} unit={unit!r} 非法"
+            assert unit != "sec"

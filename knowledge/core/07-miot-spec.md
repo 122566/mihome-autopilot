@@ -73,3 +73,54 @@ de / en / es / fr / it / ja / ko / pl / ru / th / tr / zh-CN / zh-TW 各来一�
 - 其它设备事件：查 `spec.event_name(urn, siid, eiid)`，如 `2/1008` → 「检测到移动」。
 
 事件节点的 `arguments` 里还可能带过滤条件（如光照阈值），不是事件名，别混。
+
+## ⚠️ 缓存可能只有名字、没有 access（会让只读校验静默失效）
+
+`spec._fetch()` 会同时抓两个源：
+
+| 源 | 给什么 | 失败时 |
+|---|---|---|
+| `home.miot-spec.com/spec/<urn>` | 中文属性名 | 只丢名字 |
+| `miot-spec.org/miot-spec-v2/instance?type=<urn>` | **access / format / value-range** | **整份缓存都没有可读写信息** |
+
+第二个源挂了（网络抖动、限流），缓存里就只剩 `props`（名字），`prop_meta` 是空的。
+
+### 后果：只读校验静默放行
+
+`validate_property` 原来的判据是：
+
+```python
+if need_write and access and "write" not in access:   # ← access 是 [] 时整条跳过
+    return False, "只读属性"
+return True, "ok"
+```
+
+`access` 为空 → 跳过检查 → **把只读属性写成控制动作也会通过**。
+实测过：往温湿度计的 `2.1001`（温度）写 25，校验器直接放行。
+
+### 现在的做法
+
+1. `spec.has_access_info(urn)` —— 判断这份缓存里到底有没有可读写信息
+2. `validate_property` 在 access 为空时返回 `"unknown_access"`，**不再当成可写**
+3. validator 收到 `unknown_access` 就给 warning（同设备同属性只说一次），
+   文案是「无法确认是否可写，如果这条自动化不生效，多半是写到了只读属性上」
+4. `spec.refresh(urn)` —— 强制重抓并覆盖缓存，用来修已有的坏缓存
+
+### 补全脚本
+
+```python
+from app import spec, store
+prof = store.get_home_profile()
+for u in {d["urn"] for d in prof["devices"] if d.get("urn")}:
+    if not spec.has_access_info(u):
+        spec.refresh(u)     # 每个约 1-2 秒
+```
+
+93 个 urn 全跑一遍约 3-5 分钟。**换新设备后建议跑一次。**
+
+### 另外一个细节
+
+`urn` 必须带完整的 platform 后缀才抓得到：
+`urn:miot-spec-v2:device:switch:0000A003:xiaomi-w1:2:0000C808` ✅
+截断成 `...:xiaomi-w1:2` 或 `...:xiaomi-w1:1` 都是 404。
+`getDevList` 返回的 `urn` 是完整的，别自己拼。

@@ -24,7 +24,7 @@ services:
     restart: unless-stopped
 
     ports:
-      - "8788:8788"
+      - "${AUTOPILOT_PORT:-8788}:${AUTOPILOT_PORT:-8788}"
 
     # Linux 用户如果要容器直连家庭局域网，把上面 ports 换成下面这行：
     # network_mode: host
@@ -33,6 +33,10 @@ services:
       - TZ=Asia/Shanghai
       - AUTOPILOT_DATA_DIR=/app/data
       - AUTOPILOT_KNOWLEDGE_DIR=/app/knowledge
+      - AUTOPILOT_PORT=${AUTOPILOT_PORT:-8788}
+      # ⚠️ 访问口令：不设 = 同一 Wi-Fi 下任何人都能打开控制台控制你家设备。
+      # 在 .env 里填 AUTOPILOT_TOKEN=xxxx 即可启用（浏览器首次会弹框问口令）。
+      - AUTOPILOT_TOKEN=${AUTOPILOT_TOKEN:-}
       # Linux NAS 上想让容器以宿主用户身份写盘时填这两个（可选）
       # - PUID=1000
       # - PGID=1000
@@ -44,7 +48,7 @@ services:
       - ./knowledge/learned:/app/knowledge/learned
 
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8788/healthz', timeout=4).status==200 else 1)"]
+      test: ["CMD", "python", "-c", "import os,urllib.request,sys; p=os.environ.get('AUTOPILOT_PORT') or '8788'; sys.exit(0 if urllib.request.urlopen(f'http://127.0.0.1:{p}/healthz', timeout=4).status==200 else 1)"]
       interval: 60s
       timeout: 8s
       start_period: 20s

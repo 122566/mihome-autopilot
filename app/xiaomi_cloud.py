@@ -320,13 +320,50 @@ def find_hubs() -> list[dict[str, Any]]:
     return hubs
 
 
-def fetch_passcode(did: str) -> str:
+_PASSCODE_LOCK = threading.Lock()
+_PASSCODE_AT = 0.0
+_PASSCODE_MIN_INTERVAL = 60.0
+
+
+# 上一次成功取到的码（给「用户连点」时复用，避免把码顶掉）
+_LAST_PASSCODE: dict[str, Any] = {"did": "", "code": "", "at": 0.0}
+
+
+def fetch_passcode(did: str, *, force: bool = False) -> str:
+    """取中枢网关的 6 位动态登录码。
+
+    ⚠️ 限流是必要的：这个码是**一次性**的，频繁获取会让先前那个立刻失效
+    （表现为刚拿到码就连不上），而且每次都要打一次云端接口。
+
+    但**自动重连必须能强制取新码** —— 断线后旧码必然已失效，
+    如果还被限流挡住，就会出现「退避越来越长、但永远连不上」的死循环
+    （实测踩过：重连 5 次全被自己的限流拒掉）。
+    所以 force=True 时跳过限流窗口，但仍然记录时间、仍然互斥。
+    """
+    global _PASSCODE_AT
     if not did:
-        raise CloudError("必须指定中枢网关 did")
+        raise CloudError("必须指定中枢网关 hub_did")
+    with _PASSCODE_LOCK:
+        now = time.monotonic()
+        if not force and _PASSCODE_AT and now - _PASSCODE_AT < _PASSCODE_MIN_INTERVAL:
+            # 限流窗口内：**直接复用一个刚取的码**，而不是报错。
+            # 报错会变成「用户点了重新连接，被自己 58 秒前的一次请求挡住」——
+            # 完全不该发生在用户主动操作上。只有频繁自动请求才需要退让。
+            if _LAST_PASSCODE.get("did") == did and _LAST_PASSCODE.get("code"):
+                log.info("复用 6 位登录码（%.0f 秒前取的）", now - _PASSCODE_AT)
+                return str(_LAST_PASSCODE["code"])
+            raise CloudError(
+                f"登录码刚取过（{int(now - _PASSCODE_AT)} 秒前），请等 "
+                f"{int(_PASSCODE_MIN_INTERVAL - (now - _PASSCODE_AT))} 秒后再试。"
+                "频繁获取会让上一个码失效。"
+            )
+        _PASSCODE_AT = now
     d = _api(f"/app/home/rpc/{did}", {"method": "miIO.get_central_link_passcode", "params": {}})
     code = str(((d.get("result") or {}).get("passcode")) or "")
     if not (code.isdigit() and len(code) == 6):
         raise CloudError(f"未获取到 6 位中枢登录码：{str(d)[:160]}")
+    with _PASSCODE_LOCK:
+        _LAST_PASSCODE.update({"did": did, "code": code, "at": time.monotonic()})
     return code
 
 
@@ -336,7 +373,56 @@ def prop_get(did: str, items: list[dict[str, int]]) -> list[dict[str, Any]]:
     return (d.get("result") or []) or []
 
 
+# 米家场景的触发源类型（实测 GetSceneList 的 scene_trigger.triggers[].src）：
+#   device -> 设备状态变化（真正的「自动化」）
+#   timer  -> 定时
+#   nfc    -> 碰碰贴（NFC 贴纸），在米家 App 的「碰碰贴」入口建，不在「自动化」里
+#   user   -> 手动点击执行
+# 界面上必须区分，否则用户会以为系统凭空多出来一堆自动化。
+_SCENE_SRC_LABEL = {
+    "device": "设备触发",
+    "timer": "定时",
+    "nfc": "碰碰贴",
+    "user": "手动",
+}
+
+
+def scene_trigger_kinds(scene: dict[str, Any]) -> list[str]:
+    """返回这条场景的触发源种类（已翻译成中文）。"""
+    kinds: list[str] = []
+    for t in ((scene.get("scene_trigger") or {}).get("triggers")) or []:
+        if not isinstance(t, dict):
+            continue
+        src = str(t.get("src") or "").strip()
+        label = _SCENE_SRC_LABEL.get(src, src or "未知")
+        if label not in kinds:
+            kinds.append(label)
+    if not kinds:
+        kinds.append("手动")
+    return kinds
+
+
+def scene_category(scene: dict[str, Any]) -> str:
+    """把场景归类成「automation / nfc / manual / timer」。
+
+    用于界面分组与筛选：碰碰贴和手动场景不该混进「自动化」列表里冒充自动化。
+    """
+    kinds = scene_trigger_kinds(scene)
+    if "碰碰贴" in kinds:
+        return "nfc"
+    if all(k == "手动" for k in kinds):
+        return "manual"
+    if "设备触发" in kinds or "定时" in kinds:
+        return "automation"
+    return "manual"
+
+
 def scene_list(home_id: str) -> list[dict[str, Any]]:
+    """拉取家庭里的全部「场景」。
+
+    ⚠️ 注意：这个接口返回的**不只是自动化**，还包含碰碰贴、手动场景、定时。
+    调用方必须用 scene_category() 区分，否则会把 NFC 贴纸当成自动化展示给用户。
+    """
     if not home_id:
         raise CloudError("查询米家场景必须提供 home_id")
     d = _api(f"{SCENE_PATH}/GetSceneList", {"home_id": str(home_id)})

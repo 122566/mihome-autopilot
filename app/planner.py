@@ -52,6 +52,13 @@ _SYSTEM_PROMPT = """你是 MiHome AutoPilot 的智能家居自动化架构师。
 - 房间有多个传感器需要交叉验证（如防误关）时，请全部放入 `triggers` 并设 `trigger_logic="all"`；有多个灯具需要同时控制时，请全部放入 `actions`。
 - `last_sec` 与 `delay_sec` 单位均为**秒**。
 - 当下方提供了「中枢全局变量」且需求确实涉及全局模式/跨规则共享状态时，请自主决定是否加入 `conditions` (`kind="var"`) 或 `actions` (`kind="var_set"`)，并在 `reason` 中说明理由。
+
+## 输出硬性要求（违反会导致整条流程失败）
+- **只输出一个 JSON 对象，从 `{` 开始、到 `}` 结束。**
+- **不要在 JSON 前后写任何说明文字、标题、markdown 代码块标记、道歉或解释。**
+- 想说的话（比如「这家空调不上报温度」）请放进 `question` 或 `reason` 字段里。
+- 拿不准就问：把疑问写进 `status:"clarify"` 的 `question` 里。
+- 如果你发现自己想先讲一段分析再给结论 —— 不要写那段分析，直接给 JSON。
 """
 
 
@@ -75,8 +82,13 @@ def _build_messages(
     mandatory = load_mandatory_rules()
     if mandatory:
         sys_msg += f"\n\n## AI 必学通用规范（强制遵守）\n{mandatory}"
+    # 学到的规则：既包括用户自己写的，也包括系统从「他删过什么/停了什么」自动学到的
+    from . import learning
+    learned_ctx = learning.learned_context_for_ai(limit=12)
     rules = store.list_learned_rules(only_enabled=True)
-    rules_txt = "\n".join(f"- [{r['scope_type']}] {r['title']}: {r['content']}" for r in rules[:20]) or "无"
+    rules_txt = learned_ctx or "\n".join(
+        f"- [{r['scope_type']}] {r['title']}: {r['content']}" for r in rules[:20]
+    ) or "无"
     facts = [f for f in store.list_device_facts() if f.get("needs_retry_verify")]
     facts_txt = "\n".join(f"- {f['name']}({f['did']}): 超时 {f['timeout_count']} 次" for f in facts[:10]) or "无"
 
@@ -123,16 +135,24 @@ async def plan_from_text(
     client = ai_client or ai_mod.AIClient()
     feedback = ""
     for attempt in range(2):
-        resp = await client.complete_json(
-            _build_messages(
-                user_text,
-                profile,
-                feedback,
-                preferred_placement=preferred_placement,
-                use_variables=use_variables,
-                gateway_vars=gateway_vars,
+        try:
+            resp = await client.complete_json(
+                _build_messages(
+                    user_text,
+                    profile,
+                    feedback,
+                    preferred_placement=preferred_placement,
+                    use_variables=use_variables,
+                    gateway_vars=gateway_vars,
+                )
             )
-        )
+        except ai_mod.AIError:
+            # 模型没按 JSON 返回时不直接甩错误 —— 至少把它说的话原样给用户看，
+            # 让他知道「AI 其实有想法，只是格式没套对」。小白看到报错只会以为坏了。
+            if attempt == 1:
+                raise
+            feedback = "上一轮没有按 JSON 格式返回。请只输出一个 JSON 对象，不要写任何说明文字。"
+            continue
         if resp.get("status") == "clarify":
             return {
                 "status": "clarify",
@@ -174,6 +194,14 @@ def compile_and_validate(spec_dict: dict[str, Any], profile: dict[str, Any]) -> 
     plan = compiler.compile_spec(spec_obj, profile)
     val = validator.validate_plan(plan, profile)
     return {"plan": plan, "validation": val}
+
+
+def _node_hash(graph: dict[str, Any] | None) -> str:
+    """节点指纹，用于「取材版本 vs 写入时版本」比对。"""
+    from .gateway import _sha
+    if not isinstance(graph, dict):
+        return ""
+    return _sha(graph.get("nodes") or [])
 
 
 async def deploy_plan(
@@ -242,6 +270,9 @@ async def deploy_plan(
             "gateway_graph": plan.get("gateway_graph"),
             "mihome_scene": plan.get("mihome_scene"),
             "bridge_binding": plan.get("bridge_binding"),
+            # 我方最后写进网关的节点指纹。回滚/更新前拿它和网关现状比对，
+            # 不一致就说明用户自己改过，绝不能覆盖。
+            "gateway_base_hash": _node_hash(plan.get("gateway_graph")),
         },
         "human_summary": plan.get("human_summary") or {},
         "status": "active",
@@ -278,17 +309,68 @@ async def toggle_managed(managed_id: str, enable: bool) -> dict[str, Any]:
 
 
 async def delete_managed(managed_id: str) -> dict[str, Any]:
+    """删除一条托管自动化（双边）。
+
+    早先是「网关删 → 云端删 → 记删除」，任一步抛错就直接向上抛，
+    此时台账还是 active —— 用户看到「删除失败」，但网关那边图已经没了，
+    留下一个谁都对不上的状态。
+
+    现在改成：先把台账置 deleting（意图记下来），逐面尽力删，最后按结果定状态。
+    单面失败不会阻断另一面，并把失败明细回给用户。
+    """
     item = store.get_managed_automation(managed_id)
     if not item:
         raise ValueError(f"找不到托管自动化 {managed_id}")
+
+    store.update_managed_status(managed_id, enabled=False, status="deleting")
+
+    removed: list[str] = []
+    failed: list[dict[str, str]] = []
+
     if item["gateway_gid"]:
-        await gw_manager().delete_graph(item["gateway_gid"], managed_id=managed_id)
+        try:
+            await gw_manager().delete_graph(item["gateway_gid"], managed_id=managed_id)
+            removed.append("gateway_graph")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("删除网关侧失败（%s）：%s", managed_id, exc)
+            failed.append({"target": "gateway_graph", "error": str(exc)})
+
     if item["mihome_scene_id"]:
-        await asyncio.to_thread(xiaomi_cloud.scene_delete, item["mihome_scene_id"], managed_id=managed_id)
+        try:
+            await asyncio.to_thread(
+                xiaomi_cloud.scene_delete, item["mihome_scene_id"], managed_id=managed_id
+            )
+            removed.append("mihome_scene")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("删除云端侧失败（%s）：%s", managed_id, exc)
+            failed.append({"target": "mihome_scene", "error": str(exc)})
+
     if item["bridge_id"]:
-        bridge_mod.release_bridge(item["bridge_id"])
+        try:
+            bridge_mod.release_bridge(item["bridge_id"])
+            removed.append("bridge")
+        except Exception as exc:  # noqa: BLE001
+            failed.append({"target": "bridge", "error": str(exc)})
+
+    if failed:
+        # 留 deleted 会让用户在列表里看不到、也无法再点一次删除去补救；
+        # 留 active 又会显示一条已经不存在的规则。折中：标 need_cleanup，
+        # 让它继续出现在列表里，用户能再点一次。
+        store.update_managed_status(managed_id, enabled=False, status="need_cleanup")
+        store.add_audit_log("system", "delete_partial", "managed", managed_id,
+                            {"removed": removed, "failed": failed})
+        return {
+            "ok": False,
+            "id": managed_id,
+            "deleted": False,
+            "removed": removed,
+            "failed": failed,
+            "message": "部分面没删成功，这条已标记为「待清理」，可以再点一次删除。",
+        }
+
     store.update_managed_status(managed_id, enabled=False, status="deleted")
-    return {"ok": True, "id": managed_id, "deleted": True}
+    store.add_audit_log("system", "delete", "managed", managed_id, {"removed": removed})
+    return {"ok": True, "id": managed_id, "deleted": True, "removed": removed}
 
 
 _ROLLBACK_REASONS = ("before_update", "before_proposal", "before_scene_edit")
@@ -307,32 +389,59 @@ async def rollback_managed(managed_id: str) -> dict[str, Any]:
     if not item:
         raise ValueError(f"找不到托管自动化 {managed_id}")
 
-    bks = store.list_backups(limit=20, managed_id=managed_id)
+    # ⚠️ P0 修复：必须在 SQL 里按 reason 过滤，不能「先取 20 条再筛」。
+    # 每次启停会写 2 份 before_toggle / before_scene_toggle，
+    # 用户反复启停 10 次就会把真正的 before_update 挤出窗口 →
+    # `latest` 变空 → 走进「新建后从未修改过」分支 → **把整条自动化删掉**。
+    bks = store.list_backups(
+        limit=2,  # 每面只需要最新一份
+        managed_id=managed_id,
+        reasons=list(_ROLLBACK_REASONS),
+    )
     latest: dict[str, dict[str, Any]] = {}
     for bk in bks:
-        if bk["reason"] not in _ROLLBACK_REASONS:
-            continue
         tt = bk["target_type"]
         if tt in ("gateway_graph", "mihome_scene") and tt not in latest:
             latest[tt] = bk  # list_backups 按 id DESC，第一条即最近
 
     restored: list[str] = []
     failed: list[dict[str, str]] = []
+    diverged: list[dict[str, Any]] = []
 
     bk_gw = latest.get("gateway_graph")
     if bk_gw and item["gateway_gid"]:
         snap = bk_gw["snapshot"] or {}
         cfg_name = ((snap.get("cfg") or {}).get("userData") or {}).get("name") or item["name"]
         en = bool((snap.get("cfg") or {}).get("enable", True))
+        # 分歧检查：网关现状如果既不是我方最后写入的版本、也不是这份备份的版本，
+        # 说明用户在这期间自己改过 —— 直接回滚会抹掉他的改动，默认跳过。
+        base_hash = str((item.get("compiled") or {}).get("gateway_base_hash") or "")
+        cur_hash = ""
         try:
-            await gw_manager().update_graph(
-                item["gateway_gid"], cfg_name, snap.get("nodes") or [],
-                enable=en, managed_id=managed_id, reason="rollback",
-            )
-            restored.append("gateway_graph")
+            live = await gw_manager().get_graph(item["gateway_gid"])
+            from .gateway import _sha
+            cur_hash = _sha(live.get("nodes") or [])
         except Exception as exc:  # noqa: BLE001
-            log.warning("回滚网关侧失败：%s", exc)
-            failed.append({"target": "gateway_graph", "error": str(exc)})
+            log.warning("回滚前读取网关现状失败：%s", exc)
+        if base_hash and cur_hash and cur_hash != base_hash:
+            diverged.append({
+                "target": "gateway_graph",
+                "reason": "这条自动化在你回滚前已被修改过（可能是你自己在极客版后台改的），"
+                          "为免覆盖你的改动，网关侧没有回滚。",
+                "current_hash": cur_hash,
+                "base_hash": base_hash,
+            })
+            log.info("回滚跳过网关侧：现状 %s ≠ 基线 %s", cur_hash, base_hash)
+        else:
+            try:
+                await gw_manager().update_graph(
+                    item["gateway_gid"], cfg_name, snap.get("nodes") or [],
+                    enable=en, managed_id=managed_id, reason="rollback",
+                )
+                restored.append("gateway_graph")
+            except Exception as exc:  # noqa: BLE001
+                log.warning("回滚网关侧失败：%s", exc)
+                failed.append({"target": "gateway_graph", "error": str(exc)})
 
     bk_mh = latest.get("mihome_scene")
     if bk_mh and item["mihome_scene_id"]:
@@ -346,13 +455,35 @@ async def rollback_managed(managed_id: str) -> dict[str, Any]:
             failed.append({"target": "mihome_scene", "error": str(exc)})
 
     if not restored and not failed:
-        # 新建后从未修改过：回滚等价于安全撤回
-        await delete_managed(managed_id)
+        # 新建后从未修改过：回滚等价于安全撤回。
+        # ⚠️ 必须检查删除结果 —— 原来直接 `await delete_managed()` 丢弃返回值、
+        # 无条件 return ok:True，前端照样弹「已回滚」，而删除可能整面失败。
+        res = await delete_managed(managed_id)
+        if not res.get("ok", False):
+            return {
+                "ok": False,
+                "action": "revert_creation_failed",
+                "id": managed_id,
+                "message": "这条自动化是新建的（没有旧版本可还原），撤回时删除没成功，请到自动化列表里手动删一次。",
+                "detail": res,
+            }
         return {"ok": True, "action": "reverted_creation", "id": managed_id}
     if failed and not restored:
         raise ValueError("回滚失败：" + "；".join(f"{f['target']} {f['error']}" for f in failed))
     out: dict[str, Any] = {"ok": True, "action": "restored_snapshot", "restored": restored, "id": managed_id}
+    if diverged:
+        out["skipped_diverged"] = diverged
+        # 有面被跳过时**不能算成功**：否则前端 toast「已回滚」，
+        # 而用户在极客版后台的改动其实被静默保护了，双方认知不一致。
+        out["ok"] = False
+        out["action"] = "diverged_skipped"
+        out["message"] = (
+            "这条自动化在你回滚前已被改过（可能是你自己在极客版后台改的），"
+            "为免覆盖你的改动，网关侧没有回滚。请确认后手动处理。"
+        )
     if failed:
         out["partial"] = True
         out["failed"] = failed
+        out["ok"] = False
+        out.setdefault("message", "部分面回滚失败，详见 failed。")
     return out

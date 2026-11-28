@@ -22,8 +22,13 @@
     --muted: #94a3b8;
     --border: #263349;
     --hover: #1e293b;
-    --primary: #3b82f6;
-    --primary-hover: #60a5fa;
+    --primary: #60a5fa;
+    --primary-hover: #93c5fd;
+    /* 深色底上必须调亮：沿用亮色主题的 #16a34a/#d97706/#dc2626
+       在 #0b1120 上对比度只有 2~3:1，字几乎看不见 */
+    --ok: #4ade80;
+    --warn: #fbbf24;
+    --danger: #f87171;
   }
 }
 
@@ -35,8 +40,12 @@
   --muted: #94a3b8;
   --border: #263349;
   --hover: #1e293b;
-  --primary: #3b82f6;
-  --primary-hover: #60a5fa;
+  --primary: #60a5fa;
+  --primary-hover: #93c5fd;
+  /* 同上：深色主题必须重新定义语义色，不能让它回落到亮色值 */
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --danger: #f87171;
 }
 
 * { box-sizing: border-box; }
@@ -66,6 +75,7 @@ body {
   padding: 9px 12px; border-radius: 8px; border: 0;
   background: transparent; color: var(--muted);
   font-size: 14px; cursor: pointer; text-align: left; width: 100%;
+  transition: background .15s ease, color .15s ease;
 }
 .nav-item:hover { background: var(--hover); color: var(--text); }
 .nav-item.active { background: var(--primary); color: #fff; font-weight: 500; }
@@ -233,27 +243,58 @@ pre.json-box {
 .toast.info { background: #1d4ed8; border-color: #60a5fa; }
 
 /* ---------------------------------------------------------------- 聊天助手 */
+/* 聊天页：卡片占满可用高度，中间的对话区自己滚。
+   ⚠️ flex 布局的经典坑：父容器没有 `min-height: 0` 时，
+   子项的 `overflow-y: auto` **不会生效** —— flex 子项默认 min-height:auto，
+   会撑到内容高度，于是长回复把整个页面顶长、滚不到顶也滚不动。
+   实测就是这样：AI 回一段 1300 字，气泡比窗口还高，用户滚不到上面的内容。 */
 .chat-card {
   display: flex;
   flex-direction: column;
   height: calc(100vh - 150px);
-  min-height: 460px;
+  min-height: 420px;
+  max-height: calc(100vh - 120px);
+  overflow: hidden;          /* 卡片本身不滚，只让对话区滚 */
 }
 
 .chat-log {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;             /* ← 关键：没有这行，overflow-y 不生效 */
   overflow-y: auto;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 18px 4px;
+  padding: 18px 4px 10px;
   scroll-behavior: smooth;
+  overscroll-behavior: contain;   /* 滚到底不要带着整页一起滚 */
+}
+
+/* 长消息：气泡内部不再额外限高，靠外层滚动 —— 但给个上限防止一条消息霸屏 */
+.chat-bubble {
+  max-height: none;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+/* 代码块 / 长表格要能横向滚，不撑破气泡 */
+.chat-bubble pre,
+.chat-bubble code {
+  overflow-x: auto;
+  max-width: 100%;
+}
+/* 输入区固定在底部，不被对话内容挤走 */
+.chat-input-bar {
+  flex: 0 0 auto;
+  position: sticky;
+  bottom: 0;
+  background: var(--card);
+  z-index: 2;
 }
 
 .chat-empty {
   margin: auto;
   text-align: center;
-  color: var(--muted-fg, #8a8f98);
+  color: var(--muted);
   max-width: 560px;
 }
 .chat-empty-icon { font-size: 40px; margin-bottom: 10px; opacity: .85; }
@@ -282,7 +323,7 @@ pre.json-box {
 }
 .chat-row.user .chat-bubble {
   background: var(--primary, #2563eb);
-  color: var(--primary-fg, #fff);
+  color: var(--card);
   border-color: transparent;
 }
 .chat-row.assistant .chat-bubble strong { font-weight: 600; }
@@ -304,7 +345,7 @@ pre.json-box {
   background: rgba(125, 125, 125, .09);
   border: 1px solid var(--border, #e5e7eb);
   cursor: pointer;
-  color: var(--fg, #374151);
+  color: var(--text);
   width: fit-content;
   max-width: 100%;
   overflow: hidden;
@@ -321,7 +362,7 @@ pre.json-box {
   white-space: pre-wrap;
   max-height: 220px;
   overflow: auto;
-  color: var(--muted-fg, #6b7280);
+  color: var(--muted);
 }
 
 .chat-pending {
@@ -333,7 +374,7 @@ pre.json-box {
 }
 .chat-pending h4 { margin: 0 0 8px; font-size: 13.5px; }
 .chat-pending dl { margin: 0 0 10px; font-size: 13px; display: grid; grid-template-columns: 68px 1fr; gap: 4px 10px; }
-.chat-pending dt { color: var(--muted-fg, #6b7280); }
+.chat-pending dt { color: var(--muted); }
 .chat-pending dd { margin: 0; }
 .chat-pending .actions { display: flex; gap: 8px; }
 .chat-pending.done { border-color: var(--border, #e5e7eb); background: rgba(125,125,125,.06); }
@@ -348,9 +389,268 @@ pre.json-box {
   border-radius: 11px;
   border: 1px solid var(--border, #e5e7eb);
   background: var(--card, #fff);
-  color: var(--fg, #111827);
+  color: var(--text);
   font-family: inherit;
   font-size: 14px;
   line-height: 1.5;
 }
 .chat-input-bar textarea:focus { outline: 2px solid var(--primary, #2563eb); outline-offset: -1px; }
+
+/* ---------------------------------------------------------------- 图标系统
+   统一 24x24 线性图标，stroke=currentColor，随文字颜色和主题自动变化。
+   尺寸用 em 派生，保证和旁边文字视觉重量一致。 */
+.ni {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+  stroke-width: 1.8;
+  opacity: .9;
+  transition: opacity .15s ease, transform .15s ease;
+}
+.nav-item:hover .ni { opacity: 1; }
+.nav-item.active .ni { opacity: 1; }
+
+/* 行内小图标（按钮前缀、chip 前缀等） */
+.ic {
+  width: 1.05em;
+  height: 1.05em;
+  vertical-align: -0.16em;
+  flex: 0 0 auto;
+  opacity: .85;
+}
+.btn .ic, .chip .ic, .seg .ic { margin-right: 5px; }
+.ni-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---------------- 可视化编排（新版）---------------- */
+.builder-row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px;
+  margin-bottom: 9px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--card) 55%, transparent);
+}
+.builder-fields {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+}
+.builder-fields > .b-sub {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  flex: 1;
+  min-width: 0;
+  /* 让「秒」「并持续」这类短标签永远跟着它前面的控件，不被挤到下一行 */
+  row-gap: 10px;
+  align-content: center;
+}
+/* 一行里的「文字标签」不要被拉成块 */
+.builder-row .hint { white-space: nowrap; }
+/* 第一列的类型选择器固定宽度，别跟着挤 */
+.builder-row > .builder-fields > select:first-child { flex: 0 0 auto; }
+.builder-row select,
+.builder-row input {
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  font-family: inherit;
+}
+.builder-row select:focus,
+.builder-row input:focus { outline: 2px solid var(--primary); outline-offset: -1px; }
+.builder-row .b-del { padding: 5px 7px; opacity: .6; }
+.builder-row .b-del:hover { opacity: 1; }
+.builder-sec { margin: 18px 0; }
+.builder-head {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-bottom: 9px; padding-bottom: 7px;
+  border-bottom: 1px solid var(--border);
+}
+.builder-head strong { font-size: 13.5px; }
+.builder-head .inline-group { gap: 6px; }
+.hint { color: var(--muted); font-size: 12px; }
+
+/* 编排行里的短文字标签：不许换行、不许被压缩 */
+.builder-row .hint {
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+/* 控件也不要被压到看不见 */
+.builder-row select,
+.builder-row input { flex: 0 1 auto; min-width: 90px; }
+.builder-row input[type="number"] { min-width: 70px; }
+
+/* 错误提示常驻，不自动消失（用户自己点掉） */
+.toast.sticky {
+  cursor: pointer;
+  animation: none;
+  white-space: pre-wrap;
+  text-align: left;
+  max-width: min(720px, 92vw);
+  line-height: 1.55;
+}
+
+/* 场景类别标记（碰碰贴/手动场景 不是自动化，要能一眼看出来） */
+.pill.warn {
+  background: rgba(245, 158, 11, .14);
+  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, .35);
+}
+:root[data-theme="dark"] .pill.warn { color: #fbbf24; }
+
+/* ---------------------------------------------------------------- 健康检查页 */
+.evo-summary { margin-top: 4px; }
+
+.evo-verdict {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding: 16px 18px;
+  border-radius: 12px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--card) 60%, transparent);
+}
+.evo-verdict.ok { border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: color-mix(in srgb, var(--ok) 8%, transparent); }
+.evo-verdict.warn { border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.evo-verdict.danger { border-color: color-mix(in srgb, var(--danger) 45%, transparent); background: color-mix(in srgb, var(--danger) 8%, transparent); }
+.evo-verdict-icon { flex: 0 0 auto; line-height: 1; }
+.evo-verdict-icon .ic-lg { width: 26px; height: 26px; }
+.evo-verdict.ok .evo-verdict-icon { color: var(--ok); }
+.evo-verdict.warn .evo-verdict-icon { color: var(--warn); }
+.evo-verdict.danger .evo-verdict-icon { color: var(--danger); }
+.evo-verdict-title { font-size: 17px; font-weight: 600; margin-bottom: 5px; }
+.evo-verdict-detail { font-size: 13.5px; color: var(--muted); line-height: 1.6; }
+
+.evo-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+}
+.evo-kpis > div {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.evo-kpis b { font-size: 22px; font-weight: 650; line-height: 1.1; }
+.evo-kpis b.warn { color: var(--warn); }
+.evo-kpis span { font-size: 12px; color: var(--muted); }
+
+.evo-state { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+
+/* ---------------------------------------------------------------- 概览页 */
+.dash-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.dash-action {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 20px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color .15s ease, transform .12s ease;
+  font-family: inherit;
+  color: var(--text);
+}
+.dash-action:hover { border-color: var(--primary); transform: translateY(-1px); }
+.dash-action.primary {
+  border-color: color-mix(in srgb, var(--primary) 45%, transparent);
+  background: color-mix(in srgb, var(--primary) 7%, var(--card));
+}
+.dash-action .da-icon { width: 26px; height: 26px; flex: 0 0 26px; color: var(--primary); }
+.dash-action div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dash-action b { font-size: 15px; font-weight: 600; }
+.dash-action span { font-size: 12.5px; color: var(--muted); }
+
+/* ---------------------------------------------------------------- 表单控件兜底
+   踩过的坑：某些 input/textarea 写了 color: var(--fg, #111827)，
+   而项目里根本没有 --fg 这个变量 → 回落到深色 #111827，
+   在深色主题下就变成「深色字贴深色底」，几乎看不见。
+   这里统一兜底，任何没显式设色的表单控件都跟随主题。 */
+input:not([type="checkbox"]):not([type="radio"]),
+textarea,
+select {
+  color: var(--text);
+  background-color: var(--bg);
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+/* 自动填充（浏览器记住的账号密码）也要能看清 */
+input:-webkit-autofill,
+input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--text);
+  -webkit-box-shadow: 0 0 0 1000px var(--bg) inset;
+}
+
+/* ---------------------------------------------------------------- 聊天图片上传 */
+.chat-attach-btn { padding: 10px 12px; flex: 0 0 auto; }
+.chat-attach-btn .ic { width: 18px; height: 18px; margin: 0; }
+
+.chat-attach-preview {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 0 0;
+}
+.chat-attach-preview.hidden { display: none; }
+.attach-thumb {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  flex: 0 0 auto;
+}
+.attach-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.attach-thumb .rm {
+  position: absolute;
+  top: 2px; right: 2px;
+  width: 18px; height: 18px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(0,0,0,.62);
+  color: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.attach-thumb .rm:hover { background: var(--danger); }
+
+/* 对话里显示用户发的图 */
+.chat-bubble .msg-images { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.chat-bubble .msg-images img {
+  max-width: 200px; max-height: 160px; border-radius: 8px;
+  border: 1px solid var(--border); display: block; cursor: zoom-in;
+}
