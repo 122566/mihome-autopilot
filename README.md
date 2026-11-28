@@ -153,7 +153,7 @@ mihome-autopilot/
 │   ├── USER_GUIDE.md        # 小白用户手册
 │   ├── DEVICE_FACTS.md      # 设备实情与踩坑映射表
 │   ├── ARCHITECTURE.md      # 架构与安全设计
-│   └── screenshots/         # 界面截图（演示数据）
+│   └── screenshots/         # 界面截图
 └── tests/                   # 48 个用例
 ```
 
