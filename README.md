@@ -20,14 +20,11 @@
 
 ## 界面
 
-<table>
-<tr>
-<td width="50%"><img src="docs/screenshots/dashboard.png" alt="概览页"/><br/><sub><b>概览</b>：一句话告诉你现在家里自动化怎么样</sub></td>
-<td width="50%"><img src="docs/screenshots/ai-chat.png" alt="问 AI"/><br/><sub><b>问 AI</b>：用大白话排错，它会翻真实日志定位到具体是哪条规则</sub></td>
-</tr>
-</table>
+<p align="center">
+  <img src="docs/screenshots/overview.png" alt="概览页" width="100%"/>
+</p>
 
-> 截图使用虚构的演示数据（设备名、账号、IP 均为示例），不含任何真实家庭信息。
+**概览**：一句话告诉你现在家里自动化怎么样。
 
 ---
 
