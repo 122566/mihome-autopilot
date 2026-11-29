@@ -198,6 +198,11 @@ def _connect() -> sqlite3.Connection:
         except sqlite3.OperationalError as exc:
             msg = str(exc).lower()
             last_exc = exc
+            # ⚠️ 重试前必须关掉这次开的连接。
+            # 原来直接 continue，每重试一次就泄漏一个连接 ——
+            # 磁盘 I/O 抖动时恰好是最需要稳住的时候，却在漏资源。
+            with contextlib.suppress(Exception):
+                conn.close()
             # 只对「disk I/O error」和锁相关做重试；其它（如表不存在）重试没意义
             if "disk i/o error" not in msg and "database is locked" not in msg and "unable to open" not in msg:
                 raise
@@ -212,6 +217,13 @@ def checkpoint(*, mode: str = "TRUNCATE") -> dict[str, Any]:
     WAL 模式下数据先写 -wal 文件，长期不 checkpoint 会让 -wal/-shm
     一直变大；在 bind mount 上还会放大 I/O 错误的概率。定期收一次最稳。
     """
+    # ⚠️ mode 是拼进 SQL 的（PRAGMA 不支持参数绑定），必须白名单校验。
+    # 合法值只有这四种，传别的直接拒，别让调用方塞进任意 SQL。
+    _VALID = {"PASSIVE", "FULL", "RESTART", "TRUNCATE"}
+    mode = str(mode or "TRUNCATE").strip().upper()
+    if mode not in _VALID:
+        return {"error": f"无效的 checkpoint 模式：{mode}（只支持 {'/'.join(sorted(_VALID))}）",
+                "mode": mode}
     conn = _connect()
     try:
         row = conn.execute(f"PRAGMA wal_checkpoint({mode})").fetchone()
@@ -262,6 +274,23 @@ def save_home_profile(home_id: str, home_name: str, profile: dict[str, Any]) -> 
                 (home_id, home_name, json.dumps(profile, ensure_ascii=False), time.time()),
             )
             conn.commit()
+    finally:
+        conn.close()
+
+
+def get_current_home_id() -> str:
+    """只取当前家庭的 home_id，不反序列化整份画像。
+
+    ⚠️ 别用 `get_home_profile()` 来拿 home_id：那份 JSON 里有 185 台设备，
+    实测单次 1.07ms。而 TCA 查询这类「只要一个 id」的热路径会被调上百次，
+    光读 profile 就白花上百毫秒。
+    """
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT home_id FROM home_profiles ORDER BY updated_at DESC LIMIT 1"
+        ).fetchone()
+        return str(row["home_id"]) if row else ""
     finally:
         conn.close()
 
@@ -442,6 +471,20 @@ def update_managed_status(managed_id: str, *, enabled: bool | None = None, statu
             conn.commit()
     finally:
         conn.close()
+
+
+def mark_managed_gone(managed_id: str) -> None:
+    """把托管记录标记成「云端已不存在」。
+
+    用户在米家 App 里手动删了场景，本地不知道。下次拉列表时核对发现
+    场景 id 在云端查不到 → 用这个把它标成 `gone`，并关掉 `enabled`
+    （否则界面显示「已启用」，而实际根本没在跑）。
+
+    ⚠️ 用 `gone` 而不是 `deleted`：`deleted` 表示「用户在本工具里删的」，
+    会被 `learning.scan_user_feedback` 当成负反馈去学偏好。
+    用户在米家删的属于外部变更，不该反过来教我们「这家人不喜欢这类自动化」。
+    """
+    update_managed_status(managed_id, enabled=False, status="gone")
 
 
 # ---------------------------------------------------------------- Backups

@@ -114,7 +114,10 @@ window.navTo = (page) => {
   if (page === "automations") loadOverview();
   if (page === "variables") loadVariables();
   if (page === "evolution") loadEvolution();
-  if (page === "settings") loadBackups();
+  if (page === "settings") {
+    loadBackups();
+    loadMcp();
+  }
   if (page === "chat") { chatLoadHistory().then(() => chatResumeIfAny()); }
   if (page === "dashboard") renderDashboard();
 };
@@ -128,7 +131,9 @@ async function loadHomes(silent = false) {
   try {
     const res = await api("/api/xiaomi/homes");
     const items = res.items || [];
-    $("#home-select").innerHTML = items.map((h) => `<option value="${h.id}" data-name="${h.name}">${h.name || h.id} (${h.id})</option>`).join("") || `<option value="">未发现家庭</option>`;
+    // ⚠️ 家庭名来自云端，是不可信文本。属性值和文本节点都要转义 ——
+    // 名字里一个引号就能逃逸出 data-name="" 并注入属性（例如 onerror=）。
+    $("#home-select").innerHTML = items.map((h) => `<option value="${esc(h.id)}" data-name="${esc(h.name)}">${esc(h.name || h.id)} (${esc(h.id)})</option>`).join("") || `<option value="">未发现家庭</option>`;
     homesLoaded = true;
   } catch (e) { if (!silent) toast(e.message, "error"); }
 }
@@ -137,7 +142,8 @@ async function loadHubs(silent = false) {
   try {
     const res = await api("/api/xiaomi/hubs");
     const items = res.items || [];
-    $("#hub-select").innerHTML = items.map((h) => `<option value="${h.did}" data-ip="${h.localip || ""}">${h.name} (${h.did})${h.localip ? " · " + h.localip : ""}</option>`).join("") || `<option value="">未发现中枢网关</option>`;
+    // 网关名同样来自云端，属性值必须转义（理由同 loadHomes）
+    $("#hub-select").innerHTML = items.map((h) => `<option value="${esc(h.did)}" data-ip="${esc(h.localip || "")}">${esc(h.name)} (${esc(h.did)})${h.localip ? " · " + esc(h.localip) : ""}</option>`).join("") || `<option value="">未发现中枢网关</option>`;
     if (items.length && !$("#gw-host").value.trim() && items[0].localip) {
       $("#gw-host").placeholder = `已自动识别：${items[0].localip}`;
     }
@@ -276,7 +282,22 @@ $("#btn-qr").addEventListener("click", async () => {
     const waitRes = await api("/api/xiaomi/qr/wait", { method: "POST", body: JSON.stringify({ lp: res.lp, timeout: 120 }) });
     $("#qr-box").classList.add("hidden");
     toast(`登录成功：${waitRes.userId}`, "ok");
+    // 后端在扫码成功时会顺手尝试接管中枢网关，结果在 auto_link 里。
+    // 把这一步的结果明确讲出来 —— 静默成功或静默失败都会让用户不知道下一步做什么。
+    const al = waitRes.auto_link || null;
+    if (al) {
+      if (al.connected) {
+        toast(al.skipped ? al.message : "已自动连接中枢网关", "ok");
+      } else if (al.skipped) {
+        toast(al.message || "未自动连接中枢网关", "info");
+      } else {
+        toast(`登录成功，但中枢未连上：${al.message || "未知原因"}`, "error");
+      }
+    }
+    hubsLoaded = false;
     await refreshStatus();
+    await loadHubs(true);
+    await loadOverview();
   } catch (e) { toast(e.message, "error"); }
 });
 
@@ -330,9 +351,27 @@ $$("#studio-mode-group .seg").forEach((btn) => {
     const isAi = btn.dataset.mode === "ai";
     $("#studio-ai-pane").classList.toggle("hidden", !isAi);
     $("#studio-builder-pane").classList.toggle("hidden", isAi);
+
+    // 运行方式的两组按钮跟着切：
+    // AI 模式可以「让它自己选」，可视化编排必须由用户明确指定落点 ——
+    // 因为可视化编排的设备列表本身就是按落点过滤的，
+    // 没有落点就不知道该列哪些设备。
+    $("#placement-group").classList.toggle("hidden", !isAi);
+    $("#placement-group-builder").classList.toggle("hidden", isAi);
+    if (!isAi && selectedPlacement === "auto") {
+      // 从 AI 模式带着 auto 切过来：auto 在可视化里没有对应项，
+      // 默认落到中枢（最常见的场景），并同步按钮高亮。
+      selectedPlacement = "gateway_only";
+      $$("#placement-group-builder .seg").forEach((b) =>
+        b.classList.toggle("active", b.dataset.val === "gateway_only"));
+    }
+    const h = $("#placement-hint");
+    if (h) h.textContent = PLACEMENT_HINTS[selectedPlacement] || "";
+
     if (!isAi) {
-      // 切到可视化编排：先拿到设备能力目录，再重绘已有行
-      loadBuilderCatalog().then(() => {
+      // 切到可视化编排：按当前落点重新拿设备目录，再重绘已有行。
+      // force=true 是必须的 —— 落点变了，设备清单就变了。
+      loadBuilderCatalog(true).then(() => {
         $$("#b-triggers .builder-row").forEach(paintTriggerRow);
         $$("#b-conditions .builder-row").forEach(paintConditionRow);
         $$("#b-actions .builder-row").forEach(paintActionRow);
@@ -343,18 +382,33 @@ $$("#studio-mode-group .seg").forEach((btn) => {
 
 const PLACEMENT_HINTS = {
   auto: "系统会根据设备接在哪一侧，自动选最快最稳的方式。不懂就别改。",
-  gateway_only: "全部在中枢网关本地跑，断网也能用。但小爱播报、手机通知这类必须联网的动作会做不到 —— 真做不到时会拦住并告诉你。",
-  mihome_only: "全部走米家云端。能用手机定位和小爱播报，但比本地慢，而且米家云端对触发频率有限制。",
+  gateway_only: "全部在中枢网关本地跑，断网也能用。设备列表只显示中枢网关能探测到的设备；小爱播报、手机通知这类必须联网的动作做不到，会拦住并告诉你原因。",
+  mihome_only: "全部走米家云端。能用手机定位和小爱播报，设备列表只显示米家云端能控的设备；比本地慢，且云端对触发频率有限制。",
 };
-$$("#placement-group .seg").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    $$("#placement-group .seg").forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-    selectedPlacement = btn.dataset.val;
-    const h = $("#placement-hint");
-    if (h) h.textContent = PLACEMENT_HINTS[selectedPlacement] || "";
+
+// 两组按钮共用同一套逻辑（AI 模式 3 个、可视化模式 2 个）
+function bindPlacementGroup(sel) {
+  $$(`${sel} .seg`).forEach((btn) => {
+    btn.addEventListener("click", () => {
+      $$(`${sel} .seg`).forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      selectedPlacement = btn.dataset.val;
+      const h = $("#placement-hint");
+      if (h) h.textContent = PLACEMENT_HINTS[selectedPlacement] || "";
+      // 可视化编排下改落点 = 换设备清单，必须重新拉目录
+      const builderVisible = !$("#studio-builder-pane").classList.contains("hidden");
+      if (builderVisible) {
+        loadBuilderCatalog(true).then(() => {
+          $$("#b-triggers .builder-row").forEach(paintTriggerRow);
+          $$("#b-conditions .builder-row").forEach(paintConditionRow);
+          $$("#b-actions .builder-row").forEach(paintActionRow);
+        });
+      }
+    });
   });
-});
+}
+bindPlacementGroup("#placement-group");
+bindPlacementGroup("#placement-group-builder");
 
 window.fillPrompt = (txt) => { $("#ai-prompt").value = txt; };
 
@@ -387,16 +441,19 @@ function parseVal(raw) {
 let builderCatalog = null;
 
 async function loadBuilderCatalog(force) {
-  if (builderCatalog && !force) return builderCatalog;
+  // 缓存要带上落点：换了运行方式设备清单就不同，不能复用旧缓存
+  const want = selectedPlacement === "auto" ? "auto" : selectedPlacement;
+  if (builderCatalog && !force && builderCatalog._placement === want) return builderCatalog;
   const hint = $("#builder-hint");
   const hintText = $("#builder-hint-text");
   try {
-    const cat = await api("/api/builder/catalog");
+    const cat = await api(`/api/builder/catalog?placement=${encodeURIComponent(want)}`);
     if (!cat.ready) {
       builderCatalog = null;
       if (hint) { hint.classList.remove("hidden"); hintText.textContent = cat.message || "设备目录未就绪"; }
       return null;
     }
+    cat._placement = want;
     builderCatalog = cat;
     if (hint) hint.classList.add("hidden");
     return cat;
@@ -419,7 +476,9 @@ function devOptions(list, placeholder) {
   for (const room of Object.keys(byRoom).sort()) {
     html += `<optgroup label="${esc(room)}">`;
     for (const d of byRoom[room]) {
-      const flag = d.unreported ? "（不上报）" : (d.online ? "" : "（离线）");
+      // 三种标记：不向中枢上报 / 离线 / 米家场景没开放它的某些能力
+      let flag = d.unreported ? "（不上报）" : (d.online ? "" : "（离线）");
+      if (!flag && (d.dropped_by_cloud || []).length) flag = "（能力受限）";
       html += `<option value="${esc(d.did)}">${esc(d.name)}${flag}</option>`;
     }
     html += `</optgroup>`;
@@ -455,6 +514,12 @@ function valueControl(kind, options, valueMap, opts) {
   }
   if (kind === "text") {
     return `<input class="f-value f-text" type="text" placeholder="要说的话" style="min-width:200px" />`;
+  }
+  // 事件型（遥控器按键）：没有值可填，按一下就是「发生了」。
+  // 不给这条分支会掉进下面的 number，渲染成数字框让用户填 0/1，看不懂。
+  if (kind === "event") {
+    return `<span class="f-fixed hint" data-event="1"
+      style="padding:5px 9px;border:1px dashed var(--border);border-radius:7px">按下即触发</span>`;
   }
   // number
   if (o.operator) {
@@ -538,6 +603,12 @@ function paintTriggerRow(row) {
     const isEnum = cap.kind === "enum";
     cmpSel.style.display = (isNum || isEnum) ? "none" : "";
     valWrap.innerHTML = valueControl(cap.kind, cap.options, cap.value_map, {});
+    // 离线设备能配出来，但真部署到云端时很可能建不成 ——
+    // 当场提示，别等用户点完部署才看到一个英文报错。
+    const offlineHint = d && !d.online
+      ? `<div class="hint" style="color:var(--warn);margin-top:6px">⚠️ 「${esc(d.name)}」当前离线，自动化可以建，但触发要等它重新上线才会生效。</div>`
+      : "";
+    if (offlineHint) valWrap.insertAdjacentHTML("beforeend", offlineHint);
   };
   didSel.addEventListener("change", paintCaps);
   capSel.addEventListener("change", paintVal);
@@ -634,7 +705,7 @@ function paintActionRow(row) {
     return;
   }
   if (t === "cloud_push") {
-    sub.innerHTML = `<span class="hint">通知内容：</span><input class="f-text" type="text" placeholder="例如：书房无人，已关灯" style="min-width:240px" />`;
+    sub.innerHTML = `<span class="hint">通知内容：</span><input class="f-text" type="text" placeholder="例如：无人，已关灯" style="min-width:240px" />`;
     return;
   }
   if (t === "var_set") {
@@ -763,11 +834,15 @@ function collectBuilderSpec() {
 
 $("#btn-builder-compile").addEventListener("click", async () => {
   try {
+    // collectBuilderSpec() 里已经带了 preferred_placement（可视化编排的落点
+    // 一定是明确值，不会是 auto），编译出的图和用户看到的设备清单一致。
     const spec = collectBuilderSpec();
     const res = await api("/api/plan/compile", { method: "POST", body: JSON.stringify(spec) });
     showPreview(res.plan, res.validation);
     toast("编排编译完成，请在右侧核对后部署", "ok");
-  } catch (e) { toast(e.message, "error"); }
+  } catch (e) {
+    showCreateFailure(e.message, "编排编译失败");
+  }
 });
 
 $("#btn-ai-plan").addEventListener("click", async () => {
@@ -807,9 +882,11 @@ $("#btn-ai-plan").addEventListener("click", async () => {
       showPreview(res.plan, res.validation);
       toast("AI 方案已生成", "ok");
     } else {
-      toast(res.error || "生成失败", "error");
+      showCreateFailure(res.error || "生成失败", "方案生成失败");
     }
-  } catch (e) { toast(e.message, "error"); }
+  } catch (e) {
+    showCreateFailure(e.message, "方案生成失败");
+  }
   finally { btn.disabled = false; btn.textContent = "生成方案预览 →"; }
 });
 
@@ -827,29 +904,42 @@ function showPreview(plan, val) {
   badge.textContent = val.ok ? "校验通过" : "校验未通过";
   badge.className = `pill ${val.ok ? "ok" : "warn"}`;
 
-  const varsHtml = (s.variables || []).length ? `<div class="detail-sec"><h4>引用中枢变量</h4><div>${s.variables.join("、")}</div></div>` : "";
-  const reasonHtml = (plan.blueprint || {}).reason ? `<div class="hint">决策说明：${plan.blueprint.reason}</div>` : "";
+  // 变量名和 AI 的决策说明都是不可信文本（AI 会引用用户原话），必须转义
+  const varsHtml = (s.variables || []).length
+    ? `<div class="detail-sec"><h4>引用中枢变量</h4><div>${esc((s.variables || []).join("、"))}</div></div>`
+    : "";
+  const reasonHtml = (plan.blueprint || {}).reason
+    ? `<div class="hint">决策说明：${esc(plan.blueprint.reason)}</div>`
+    : "";
+
+  // 新方案生成了，上一次的部署失败提示就不再适用
+  const failBox = $("#deploy-fail");
+  if (failBox) failBox.classList.add("hidden");
 
   $("#preview-body").innerHTML = `
     <div style="margin-bottom:10px">
-      <strong style="font-size:15px">${plan.name}</strong>
-      <span class="pill ok" style="margin-left:6px">${s.placement_label || plan.placement}</span>
+      <strong style="font-size:15px">${esc(plan.name)}</strong>
+      <span class="pill ok" style="margin-left:6px">${esc(s.placement_label || plan.placement)}</span>
     </div>
-    <div class="detail-sec"><h4>触发条件</h4><div>${s.trigger || "-"}</div></div>
-    <div class="detail-sec"><h4>附加条件</h4><div>${s.condition || "-"}</div></div>
-    <div class="detail-sec"><h4>执行动作</h4><div>${s.action || "-"}</div></div>
+    <div class="detail-sec"><h4>触发条件</h4><div>${esc(s.trigger || "-")}</div></div>
+    <div class="detail-sec"><h4>附加条件</h4><div>${esc(s.condition || "-")}</div></div>
+    <div class="detail-sec"><h4>执行动作</h4><div>${esc(s.action || "-")}</div></div>
     ${varsHtml}
     ${reasonHtml}
-    ${val.ok ? "" : `<div class="state-banner" style="border-color:var(--danger);color:var(--danger)">${icon("x")} ${(val.errors || []).join("；")}</div>`}
-    ${(val.warnings || []).length ? `<div class="state-banner" style="border-color:var(--warn);color:var(--warn)">${icon("sparkle")} ${(val.warnings || []).join("；")}</div>` : ""}
+    ${val.ok ? "" : `<div class="state-banner" style="border-color:var(--danger);color:var(--danger)">${icon("x")} ${esc((val.errors || []).join("；"))}</div>`}
+    ${(val.warnings || []).length ? `<div class="state-banner" style="border-color:var(--warn);color:var(--warn)">${icon("sparkle")} ${esc((val.warnings || []).join("；"))}</div>` : ""}
     <details style="margin-top:8px">
       <summary class="hint" style="cursor:pointer">查看底层生成结构（中枢节点 / 米家场景 / 桥梁）</summary>
-      <pre class="json-box">${JSON.stringify({ gateway_graph: plan.gateway_graph, mihome_scene: plan.mihome_scene, bridge_binding: plan.bridge_binding }, null, 2)}</pre>
+      <pre class="json-box">${esc(JSON.stringify({ gateway_graph: plan.gateway_graph, mihome_scene: plan.mihome_scene, bridge_binding: plan.bridge_binding }, null, 2))}</pre>
     </details>`;
 }
 
 $("#btn-deploy").addEventListener("click", async () => {
   if (!currentPlan) return;
+  const btn = $("#btn-deploy");
+  btn.disabled = true;
+  const oldLabel = btn.textContent;
+  btn.textContent = "部署中…";
   try {
     await api("/api/plan/deploy", { method: "POST", body: JSON.stringify({ plan: currentPlan, enable: $("#deploy-enable").checked }) });
     toast("部署成功！", "ok");
@@ -859,8 +949,79 @@ $("#btn-deploy").addEventListener("click", async () => {
     $("#preview-badge").className = "pill muted";
     await loadOverview();
     navTo("automations");
-  } catch (e) { toast(e.message, "error"); }
+  } catch (e) {
+    // 部署失败不能只弹个 toast 就完事 —— toast 几秒就没了，
+    // 用户根本来不及看清原因。这里在预览区留下一条**常驻**的错误横幅，
+    // 说清楚三件事：为什么失败、有没有回滚、下一步怎么办。
+    showDeployFailure(e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldLabel;
+  }
 });
+
+/**
+ * 失败横幅的统一渲染。
+ *
+ * 为什么不用 toast：失败原因经常是一整句话（网关拒收哪个参数、
+ * 哪台设备不支持、米家场景缺什么），toast 几秒就没、宽度也不够。
+ * 用户的原话是「创建不了都要在页面进行提示说明原因和回滚」——
+ * 所以必须**留在页面上**，直到他主动关掉或重新生成。
+ */
+function renderFailBanner(box, title, msg, extra) {
+  const text = String(msg || "未知错误");
+  box.className = "state-banner";
+  box.style.borderColor = "var(--danger)";
+  box.style.color = "var(--danger)";
+  box.innerHTML =
+    `<div style="font-weight:600;margin-bottom:6px">${icon("x")} ${esc(title)}</div>` +
+    `<div style="margin-bottom:6px;line-height:1.6">${esc(text)}</div>` +
+    (extra ? `<div class="muted" style="font-size:12px">${esc(extra)}</div>` : "") +
+    `<div style="margin-top:8px"><button class="btn" data-dismiss>知道了</button></div>`;
+  box.querySelector("[data-dismiss]").addEventListener("click", () => box.classList.add("hidden"));
+  box.classList.remove("hidden");
+}
+
+/**
+ * 部署失败：明确说清「回滚了没有」。
+ *
+ * 后端回滚是尽力而为的，所以不能一律说「已回滚」——
+ * 得按后端返回的原文判断，否则用户会以为干净了，实际留了半条规则在跑。
+ */
+function showDeployFailure(msg) {
+  const box = $("#deploy-fail");
+  if (!box) { toast(msg, "error"); return; }
+  const text = String(msg || "未知错误");
+  const rollbackFailed = /回滚.*(失败|有问题)|rollback/i.test(text);
+  const extra = rollbackFailed
+    ? "⚠️ 回滚可能没完成，请到「自动化」页确认有没有残留，必要时手动删除。"
+    : "已回滚：网关和米家两边都不会留下这条自动化，你的设备状态没有变化。";
+  renderFailBanner(box, "部署失败", text, extra);
+  // 部署失败时预览区可能还没展开（比如生成后直接部署），确保它可见
+  $("#preview-empty")?.classList.add("hidden");
+  $("#preview-ready")?.classList.remove("hidden");
+  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+/**
+ * 创建/生成阶段就失败（编译不过、设备不支持、AI 给不出方案）。
+ *
+ * 这个阶段还**没有任何东西被写到网关或米家**，所以要明确告诉用户
+ * 「什么都没建」，避免他以为留了半条规则去手动排查。
+ */
+function showCreateFailure(msg, title) {
+  let box = $("#deploy-fail");
+  if (!box) { toast(msg, "error"); return; }
+  renderFailBanner(
+    box,
+    title || "创建失败",
+    msg,
+    "没有写入任何地方：网关和米家都还是原样，不需要回滚。改完需求再试一次即可。",
+  );
+  $("#preview-empty")?.classList.add("hidden");
+  $("#preview-ready")?.classList.remove("hidden");
+  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
 
 // ---------------------------------------------------------------- 自动化全景
 $$("#auto-filter-group .seg").forEach((btn) => {
@@ -889,19 +1050,31 @@ function renderOverviewTable() {
   if (autoFilter === "all" || autoFilter === "managed") {
     for (const it of overviewCache.managed || []) {
       if (kw && !it.name.toLowerCase().includes(kw)) continue;
+      const mid = esc(String(it.id)).replace(/[^\w-]/g, "");
+      // 云端核对结果：gone = 用户在米家 App 里手动删了，本地记录还在。
+      // 这种不能显示「已启用」，也不能让人点「停用/启用」——
+      // 那些操作会去改一个已经不存在的场景，只会报错。
+      const gone = it.verify_state === "gone" || it.status === "gone";
+      const stateCell = gone
+        ? `<span class="pill warn">米家里已删除</span>`
+        : `<span class="pill ${it.enabled ? "ok" : "muted"}">${it.enabled ? "已启用" : "已停用"}</span>`;
+      const opCell = gone
+        ? `<span class="muted" style="font-size:11px">云端已无此场景，可删除本地记录</span>
+           <div class="actions" style="margin-top:0">
+             <button class="btn danger" onclick="deleteAuto('${mid}')">清理记录</button>
+           </div>`
+        : `<div class="actions" style="margin-top:0">
+            ${it.gateway_gid ? `<button class="btn" onclick="openDetail('gateway','${it.gateway_gid}')">中枢详情</button>` : ""}
+            ${it.mihome_scene_id ? `<button class="btn" onclick="openDetail('mihome','${it.mihome_scene_id}')">米家详情</button>` : ""}
+            <button class="btn" onclick="toggleAuto('${mid}', ${!it.enabled})">${it.enabled ? "停用" : "启用"}</button>
+            <button class="btn" onclick="rollbackAuto('${mid}')">回滚</button>
+            <button class="btn danger" onclick="deleteAuto('${mid}')">删除</button>
+          </div>`;
       rows.push(`<tr>
         <td><strong>${esc(it.name)}</strong><div class="muted" style="font-size:11px">${esc((it.human_summary || {}).action || "")}</div></td>
         <td><span class="pill ok">本工具托管</span> <span class="pill">${esc(it.placement)}</span></td>
-        <td><span class="pill ${it.enabled ? "ok" : "muted"}">${it.enabled ? "已启用" : "已停用"}</span></td>
-        <td>
-          <div class="actions" style="margin-top:0">
-            ${it.gateway_gid ? `<button class="btn" onclick="openDetail('gateway','${it.gateway_gid}')">中枢详情</button>` : ""}
-            ${it.mihome_scene_id ? `<button class="btn" onclick="openDetail('mihome','${it.mihome_scene_id}')">米家详情</button>` : ""}
-            <button class="btn" onclick="toggleAuto('${esc(String(it.id)).replace(/[^\w-]/g, "")}', ${!it.enabled})">${it.enabled ? "停用" : "启用"}</button>
-            <button class="btn" onclick="rollbackAuto('${esc(String(it.id)).replace(/[^\w-]/g, "")}')">回滚</button>
-            <button class="btn danger" onclick="deleteAuto('${esc(String(it.id)).replace(/[^\w-]/g, "")}')">删除</button>
-          </div>
-        </td>
+        <td>${stateCell}</td>
+        <td>${opCell}</td>
       </tr>`);
     }
   }
@@ -1048,6 +1221,13 @@ function renderDashboard() {
   fetch("/api/health/overview", { headers: authHeaders() }).then((r) => r.json()).then((h) => {
     const el = $("#dash-verdict");
     if (!el || !h || !h.verdict) return;
+    // 没连网关时，上面那条橙色横幅已经在说「还没连上」了。
+    // 这里再挂一张「还查不了」的卡片只是把同一句话说两遍，还占掉一屏。
+    // 结论卡片只在**真能给出结论**的时候才显示。
+    if (h.gateway_state && h.gateway_state !== "connected") {
+      el.innerHTML = "";
+      return;
+    }
     const cls = h.level === "ok" ? "ok" : (h.level === "warn" ? "warn" : "danger");
     const ic = h.level === "ok" ? "check" : "sparkle";
     const need = h.counts && h.counts.open_proposals;
@@ -1274,7 +1454,8 @@ $("#btn-fetch-models").addEventListener("click", async () => {
     const res = await api("/api/ai/models", { method: "POST", body: JSON.stringify(aiFormOverride()) });
     const models = res.models || [];
     const sel = $("#cfg-model-select");
-    sel.innerHTML = models.map((m) => `<option value="${m}">${m}</option>`).join("") || `<option value="">未返回模型</option>`;
+    // 模型名来自 AI 服务商（外部数据），属性值和文本都要转义
+    sel.innerHTML = models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("") || `<option value="">未返回模型</option>`;
     if (models.length) {
       const cur = $("#cfg-ai-model").value.trim();
       if (cur && models.includes(cur)) sel.value = cur;
@@ -1331,24 +1512,163 @@ $("#btn-test-ai").addEventListener("click", async () => {
   }
 });
 
+// ---------------------------------------------------------------- MCP 服务
+// 端点地址要拼成外部客户端能直接用的完整 URL：协议 + 主机 + 路径。
+// 用 location 而不是硬编码 localhost —— 用户在局域网里用 IP 打开页面时，
+// 客户端配置里也该是那个 IP，否则别人从自己电脑连不上。
+function mcpEndpointUrl(path) {
+  return `${location.protocol}//${location.host}${path || "/mcp"}`;
+}
+
+function mcpConfigSample(path) {
+  // Claude Desktop 走 stdio 启动器时用 mcp-remote 包一层 HTTP；
+  // 直接支持 http 的客户端（Cursor / 新版 Claude）可以直接填 url。
+  return JSON.stringify(
+    {
+      mcpServers: {
+        "mihome-autopilot": {
+          type: "http",
+          url: mcpEndpointUrl(path),
+          headers: { Authorization: "Bearer <你的 AUTOPILOT_TOKEN>" },
+        },
+      },
+    },
+    null,
+    2
+  );
+}
+
+async function loadMcp() {
+  try {
+    const st = await api("/api/mcp/status");
+    const on = !!st.enabled;
+    $("#mcp-enabled").checked = on;
+    $("#mcp-allow-write").checked = !!st.allow_write;
+    $("#mcp-path").value = st.path || "/mcp";
+    $("#mcp-endpoint").value = mcpEndpointUrl(st.mount_path || st.path);
+    $("#mcp-auth-hint").textContent = st.auth_hint || "—";
+
+    const badge = $("#mcp-state-badge");
+    badge.textContent = on ? (st.allow_write ? "已启用 · 可写" : "已启用 · 只读") : "未启用";
+    badge.className = "pill " + (on ? (st.allow_write ? "warn" : "ok") : "muted");
+
+    $("#mcp-tool-count").textContent = `（${st.tool_count} 个）`;
+    $("#mcp-tool-list").innerHTML = (st.tools || [])
+      .map((t) => `<span class="chip"><code>${t}</code></span>`)
+      .join("");
+    $("#mcp-config-sample").textContent = mcpConfigSample(st.path);
+
+    // 路径改了但还没重启：必须明说，否则用户会以为「保存了却没生效」
+    if (st.restart_required) {
+      $("#mcp-msg").textContent =
+        `⚠️ 路径已改为 ${st.path}，但当前进程仍挂在 ${st.mount_path} 上，重启服务后生效。`;
+      $("#mcp-msg").style.color = "var(--warn)";
+    }
+  } catch (e) {
+    $("#mcp-msg").textContent = `读取 MCP 状态失败：${e.message}`;
+  }
+}
+
+$("#btn-save-mcp").addEventListener("click", async () => {
+  const btn = $("#btn-save-mcp");
+  btn.disabled = true;
+  try {
+    const allowWrite = $("#mcp-allow-write").checked;
+    // 允许写入是有风险的开关，多问一句 —— 误点一下就让外部 AI 能改全屋设备，
+    // 这个代价比多一次确认大得多。
+    if (allowWrite) {
+      const ok = window.confirm(
+        "开启后，外部 AI 客户端可以直接创建/修改你的自动化，不再需要你在网页上点确认。\n\n" +
+          "建议只在你完全信任的客户端上开。确定要开启吗？"
+      );
+      if (!ok) {
+        $("#mcp-allow-write").checked = false;
+        return;
+      }
+    }
+    await api("/api/config", {
+      method: "POST",
+      body: JSON.stringify({
+        mcp: {
+          enabled: $("#mcp-enabled").checked,
+          path: $("#mcp-path").value.trim() || "/mcp",
+          allow_write: allowWrite,
+        },
+      }),
+    });
+    $("#mcp-msg").style.color = "";
+    $("#mcp-msg").textContent = "MCP 设置已保存。";
+    toast("MCP 设置已保存", "ok");
+    await loadMcp();
+  } catch (e) {
+    $("#mcp-msg").style.color = "var(--danger)";
+    $("#mcp-msg").textContent = e.message;
+    toast(e.message, "error");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("#btn-test-mcp").addEventListener("click", async () => {
+  const btn = $("#btn-test-mcp");
+  btn.disabled = true;
+  btn.textContent = "自检中…";
+  try {
+    const r = await api("/api/mcp/test", { method: "POST" });
+    $("#mcp-msg").style.color = "var(--ok)";
+    $("#mcp-msg").textContent = `✅ 自检通过：${r.tool_count} 个工具已注册（${(r.tools || []).map((t) => t.name).join("、")}）`;
+    toast(`MCP 自检通过，${r.tool_count} 个工具`, "ok");
+  } catch (e) {
+    $("#mcp-msg").style.color = "var(--danger)";
+    $("#mcp-msg").textContent = `自检失败：${e.message}`;
+    toast(e.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "自检（列出工具）";
+  }
+});
+
+$("#btn-copy-endpoint").addEventListener("click", async () => {
+  const v = $("#mcp-endpoint").value;
+  try {
+    await navigator.clipboard.writeText(v);
+    toast("地址已复制", "ok");
+  } catch {
+    // 非 https 或没权限时 clipboard 会失败，退回手选
+    $("#mcp-endpoint").select();
+    toast("已选中，按 ⌘C 复制", "info");
+  }
+});
+
 async function loadBackups() {
   const res = await api("/api/backups?limit=30");
   const items = res.items || [];
   $("#backups-table-wrap").innerHTML = items.length
-    ? `<table class="data-table"><thead><tr><th>ID</th><th>类型</th><th>目标ID</th><th>原因</th><th>时间</th></tr></thead><tbody>${items.map((b) => `<tr><td>#${b.id}</td><td>${b.target_type}</td><td>${b.target_id}</td><td>${b.reason}</td><td>${new Date(b.created_at * 1000).toLocaleString()}</td></tr>`).join("")}</tbody></table>`
+    // target_id / reason 里可能有场景名等外部文本，全部转义
+    ? `<table class="data-table"><thead><tr><th>ID</th><th>类型</th><th>目标ID</th><th>原因</th><th>时间</th></tr></thead><tbody>${items.map((b) => `<tr><td>#${esc(b.id)}</td><td>${esc(b.target_type)}</td><td>${esc(b.target_id)}</td><td>${esc(b.reason)}</td><td>${esc(new Date(b.created_at * 1000).toLocaleString())}</td></tr>`).join("")}</tbody></table>`
     : `<p class="hint">暂无备份快照。</p>`;
 }
 $("#btn-refresh-backups").addEventListener("click", loadBackups);
 
 (async function init() {
+  // ⚠️ 首屏 8 个请求原来是**串行** await，一个等一个。
+  // 每个都要走一次网络（部分还要打米家云），累加起来就是「打开页面要等好几秒」。
+  // 它们之间没有依赖，完全可以并行 —— 只保留真正的依赖关系：
+  //   addTriggerRow/addActionRow 依赖 catalog 先加载完。
   await loadBuilderCatalog(true);
   addTriggerRow();
   addActionRow();
-  await refreshStatus();
-  await loadProfile();
-  await loadOverview();
-  await loadEvolution();
-  await loadConfig();
+  // 其余 6 个互不依赖，一起发。
+  // allSettled 而不是 all：任何一个失败都不该让整个首屏卡死
+  // （每个 load* 内部已经自己 toast 报错了）。
+  await Promise.allSettled([
+    refreshStatus(),
+    loadProfile(),
+    loadOverview(),
+    loadEvolution(),
+    loadConfig(),
+    loadMcp(),
+  ]);
   // 深链接：#chat / #studio 之类，方便直接跳到某页（也方便截图与排错）
   // hash 可能是 "#studio?mode=builder"，要先按 ? 拆开再查
   const rawHash = (location.hash || "").replace("#", "").trim();
@@ -1601,7 +1921,9 @@ async function chatPumpSSE(resp, ctx) {
 }
 
 async function chatResumeJob(jobId, ctx) {
-  const resp = await fetch(`/api/chat/jobs/${jobId}/stream`);
+  // ⚠️ 必须带口令。漏了它，设了 AUTOPILOT_TOKEN 之后
+  // 「刷新页面 / 断线重连」续接聊天流一律 401，用户会以为聊天坏了。
+  const resp = await fetch(`/api/chat/jobs/${jobId}/stream`, { headers: authHeaders() });
   return chatPumpSSE(resp, ctx);
 }
 

@@ -6,5 +6,11 @@ cryptography==44.0.0
 httpx==0.28.1
 jinja2==3.1.5
 python-multipart==0.0.20
+# MCP 服务端（把家庭能力暴露给外部 AI 客户端）
+# 版本必须钉死：mcp 2.x 要求 starlette>=1.0，和 fastapi 0.115.6 不兼容
+# （Router.__init__() got an unexpected keyword argument 'on_startup'）；
+# 1.13.1 又要求 pydantic>=2.11，而 2.14 起删掉了 mcp 依赖的 eval_type_backport。
+mcp==1.13.1
+pydantic==2.11.9
 pytest>=8.0.0
 pytest-asyncio>=0.24.0

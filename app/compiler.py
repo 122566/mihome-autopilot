@@ -5,7 +5,15 @@ import time
 import uuid
 from typing import Any
 
-from . import bridge as bridge_mod, config, device_facts, home_profile as hp_mod, spec, store
+from . import (
+    bridge as bridge_mod,
+    config,
+    device_facts,
+    home_profile as hp_mod,
+    mihome_scene_ids,
+    spec,
+    store,
+)
 from .blueprint import AutomationSpec, PlacementPlanner
 
 
@@ -182,8 +190,25 @@ def _with_prefix(name: str, prefix: str) -> str:
 
 
 def _fmt_val(v: Any) -> str:
+    """把属性值翻成界面可读的短文本。
+
+    ⚠️ 字典要特殊处理。遥控器按键的 value 是 `sub_props` 结构体，
+    直接 `str(v)` 会把内部 JSON 糊到界面上，用户看到的是：
+      {'sub_props': {'attr': [{'key': 'prop.xxx.2.2', 'value': 1}]}}
+    这类内部结构不该出现在任何面向用户的位置。
+    """
     if isinstance(v, bool):
         return "是" if v else "否"
+    if isinstance(v, dict):
+        # 已知的结构体形态：按键的左右/序号
+        sub = (v.get("sub_props") or {}).get("attr") or []
+        if sub:
+            vals = [str(a.get("value")) for a in sub if isinstance(a, dict)]
+            if vals:
+                return f"按键 {vals[0]}" if len(vals) == 1 else f"按键 {','.join(vals)}"
+        return "变化"
+    if isinstance(v, (list, tuple)):
+        return "、".join(_fmt_val(x) for x in v) or "变化"
     return str(v)
 
 
@@ -244,6 +269,83 @@ def _hhmm_obj(hhmm: str) -> dict[str, int]:
     except ValueError:
         h, m, s = 0, 0, 0
     return {"hour": max(0, min(23, h)), "minute": max(0, min(59, m)), "second": max(0, min(59, s))}
+
+
+# ---------------------------------------------------------------- operator 白名单
+#
+# ⚠️ 这张表是**真机实测**出来的，不是猜的（2026-11-29，用人体传感器逐个试 setGraph）。
+# 关键结论：operator 的合法性**取决于 dtype**，不是全局一张表：
+#
+#   dtype=boolean → 只接受 "="          （">=" / "include" / "==" 全部 Invalid operator）
+#   dtype=int     → = != > >= < <= include between
+#   dtype=float   → = != > >= < <= include
+#
+# 网关**从不接受**这些：`==` `eq` `ne` `gt` `ge` `lt` `le` `not_in` `contains` `not_include`
+#
+# 为什么这张表重要：AI 生成自动化时很爱写 `eq` / `ne` / `gt`，
+# 编译器以前原样透传 → 网关报 `-10002 Invalid operator` → 部署 500。
+# 而且这个错误以前被当成连接错误，连带把网关连接搞断、要重新输登录码，
+# 用户看到的是「登录码过期」，跟真实原因（算子写错）完全不搭。
+#
+# 注意：**不要**把 `ne` 映射成 `!=` 之外的东西，也不要试图"归一化"成 eq/gt ——
+# 网关只认符号形式，`eq` 传上去就是错的。
+_OP_BY_DTYPE: dict[str, set[str]] = {
+    "boolean": {"="},
+    "int": {"=", "!=", ">", ">=", "<", "<=", "include", "between"},
+    "float": {"=", "!=", ">", ">=", "<", "<=", "include"},
+}
+
+# 变量节点（varGet / varChange）没有 dtype 概念，网关对它们只认这几个。
+# 实测真实图里 varChange 用过 `=` / `>` / `between`，varGet 用过 `=` / `>`。
+_VAR_OPS: set[str] = {"=", "!=", ">", ">=", "<", "<=", "between"}
+
+# AI 常见的「字母算子」→ 网关符号。只做同义替换，不做语义降级。
+_OP_ALIASES: dict[str, str] = {
+    "eq": "=", "==": "=",
+    "ne": "!=", "neq": "!=", "<>": "!=",
+    "gt": ">", "ge": ">=", "gte": ">=",
+    "lt": "<", "le": "<=", "lte": "<=",
+}
+
+
+class OperatorError(CompileError):
+    """算子与 dtype 不匹配。单独一个类型，方便上层给出可操作的提示。"""
+
+
+def normalize_operator(op: Any, dtype: str) -> str:
+    """把算子归一化成网关接受的形式，并校验它与 dtype 是否匹配。
+
+    拿不准就抛 `OperatorError` —— 宁可编译期失败给出清晰提示，
+    也不要让网关在部署时甩一个 `-10002` 然后整条连接被拖下水。
+    """
+    raw = str(op or "=").strip()
+    # 先做同义替换（eq → =），再做白名单校验
+    canon = _OP_ALIASES.get(raw.lower(), raw)
+    allowed = _OP_BY_DTYPE.get(str(dtype or "").lower())
+    if allowed is None:
+        # 未知 dtype 是上游的 bug，别在这里猜
+        raise OperatorError(f"未知的 dtype「{dtype}」，无法校验算子「{raw}」")
+    if canon not in allowed:
+        raise OperatorError(
+            f"算子「{raw}」不能用在 {dtype} 类型上。"
+            f"{dtype} 只支持：{' / '.join(sorted(allowed))}。"
+            + (
+                f"（「{raw}」的正确写法是「{canon}」，但它对 {dtype} 仍然不合法）"
+                if canon != raw else ""
+            )
+        )
+    return canon
+
+
+def normalize_var_operator(op: Any) -> str:
+    """变量节点的算子归一化（没有 dtype 可依，走变量专用白名单）。"""
+    raw = str(op or "=").strip()
+    canon = _OP_ALIASES.get(raw.lower(), raw)
+    if canon not in _VAR_OPS:
+        raise OperatorError(
+            f"变量算子「{raw}」不合法。支持：{' / '.join(sorted(_VAR_OPS))}。"
+        )
+    return canon
 
 
 def _miot_dtype(dev: dict[str, Any], siid: int, piid: int, fallback_value: Any) -> str:
@@ -326,14 +428,15 @@ def _build_gateway_trigger(nb: _NodeBuilder, t: dict[str, Any], profile: dict[st
     d_siid, d_piid = _default_siid_piid(dev, "trigger")
     siid = int(t.get("siid") or d_siid)
     piid = int(t.get("piid") or d_piid)
-    op = str(t.get("operator") or "=")
     val = t.get("value", True)
+    _dt = _miot_dtype(dev, siid, piid, val)
+    op = normalize_operator(t.get("operator"), _dt)
     props: dict[str, Any] = {
         "did": str(dev["did"]),
         "siid": siid,
         "piid": piid,
         "preload": True,
-        "dtype": _miot_dtype(dev, siid, piid, val),
+        "dtype": _dt,
         "operator": op,
         "v1": val,
     }
@@ -363,7 +466,7 @@ def _build_gateway_condition(
         sc = str(c.get("scope") or "global")
         vid = str(c.get("id") or "")
         vname = str(c.get("name") or vid)
-        op = str(c.get("operator") or "=")
+        op = normalize_var_operator(c.get("operator"))
         val = c.get("value")
         vg = nb.add("varGet", {"scope": sc, "id": vid, "operator": op, "v1": val})
         nb.connect(trig_src[0], vg, trig_src[1], "input")
@@ -398,17 +501,18 @@ def _build_gateway_condition(
     d_siid, d_piid = _default_siid_piid(dev, "trigger")
     siid = int(c.get("siid") or d_siid)
     piid = int(c.get("piid") or d_piid)
-    op = str(c.get("operator") or "=")
     val = c.get("value", True)
     # deviceInput 无论出现在触发位还是条件位，props 都必须带 preload + dtype，
     # 缺 dtype 时网关报 `Invalid dtype`（-10002）。这里早先漏了，导致
     # 「带附加条件」的自动化全部部署失败。
+    _dt = _miot_dtype(dev, siid, piid, val)
+    op = normalize_operator(c.get("operator"), _dt)
     n = nb.add("deviceInput", {
         "did": str(dev["did"]),
         "siid": siid,
         "piid": piid,
         "preload": True,
-        "dtype": _miot_dtype(dev, siid, piid, val),
+        "dtype": _dt,
         "operator": op,
         "v1": val,
     }, cfg={"urn": dev.get("urn", "")})
@@ -470,21 +574,395 @@ def _build_gateway_action(
         nb.connect(dly2, get_n, "output", "input")
 
 
-def _mihome_prop_trigger(dev: dict[str, Any], siid: int, piid: int, value: Any, label: str) -> dict[str, Any]:
-    return {
-        "name": f"{dev['name']} {label}",
-        "key": f"prop.{dev.get('model', 'device')}.{siid}.{piid}",
-        "value_json": value,
-        "extra_json": {"did": str(dev["did"]), "device_name": dev["name"], "model": dev.get("model", ""), "siid": siid, "piid": piid},
+# 米家设备触发节点的完整字段模板。
+#
+# 实测（2026-11-29，从家里 126 条真实场景统计：src=device 共 134 个触发，
+# 其中 key=prop.* 102 个、key=event.* 32 个）：
+#
+#   src:        "device"                  ← 必填，缺了报 scene trigger extra invalid
+#   key:        "prop.<siid>.<piid>"      ← **只有 siid.piid，不带 model**
+#               "event.<eiid>"
+#   value_type: 1（数值/布尔属性） / 3（事件）
+#   extra_json: {device_name, did, model, extra:"[(null)]"}  ← 四个都要
+#   sc_id:      设备在该家庭的 id（真实场景里每条不同）
+#   protocol_type: 2
+#
+# 之前写的是 key="prop.<model>.<siid>.<piid>"，还缺 src/value_type/sc_id，
+# 云端直接拒：CheckTriggerConditionSrcKeyExtraValueValueTypeDuration。
+_MIHOME_TRIGGER_DEFAULTS: dict[str, Any] = {
+    "id": 0,
+    "order": 1,
+    "src": "device",
+    "extra": "",
+    "name": "",
+    "value": "",
+    "value_type": 1,
+    # ⚠️ sc_id **不能是 0**（同 sa_id）。给 0 报 `id or from invalid`。
+    # 真实场景里它是设备在该家庭的 id（19093 之类），
+    # 但我们的设备画像里没有这个字段 —— 实测给 1 就能通过，云端自己解析 did。
+    "sc_id": 1,
+    "protocol_type": 2,
+    "from": 1,
+    "value_operation": 0,
+    "std_sc_id": "",
+    "duration": 0,
+    "option_ids": [],
+    "data_ver": 0,
+    "need_fill": 0,
+}
+
+
+def _mihome_trigger(
+    *,
+    key: str,
+    name: str,
+    value_json: Any,
+    extra_json: dict[str, Any],
+    value_type: int = 1,
+    sc_id: Any = 0,
+    order: int = 1,
+) -> dict[str, Any]:
+    """按真实场景的字段模板生成一个米家设备触发节点。"""
+    node = dict(_MIHOME_TRIGGER_DEFAULTS)
+    node.update({
+        "order": order,
+        "key": key,
+        "name": name,
+        "value_json": value_json,
+        "extra_json": extra_json,
+        "value_type": value_type,
+        "sc_id": sc_id,
+    })
+    return node
+
+
+def _is_proxy_device(dev: dict[str, Any]) -> bool:
+    """纯云端设备（空调/电视这类）在米家侧用的是代理 did：`proxy.<id>.<idx>`。"""
+    return str(dev.get("did") or "").startswith("proxy.")
+
+
+def _device_extra(dev: dict[str, Any]) -> dict[str, Any]:
+    """设备触发的 extra_json。
+
+    ⚠️ 两种设备形态**不一样**（实测对比出来的）：
+
+    中枢本地设备（did 是普通数字/MAC）：
+        {device_name, did, extra: "[(null)]", model}     ← 四个字段，value_type=1
+    纯云端代理设备（did 是 proxy.xxx）：
+        {device_name, did, model}                        ← 只有三个，**没有 extra**
+        value_type=4
+
+    代理设备多给 `extra` 或把 value_type 写成 1，云端都会拒
+    （scene trigger value invalid）。
+    """
+    base = {
+        "device_name": str(dev.get("name") or ""),
+        "did": str(dev.get("did") or ""),
+        "model": str(dev.get("model") or ""),
     }
+    if _is_proxy_device(dev):
+        return base
+    base["extra"] = "[(null)]"
+    return base
+
+
+def _trigger_value_type(value: Any) -> int:
+    """`value_type` 必须和 `value_json` 的**类型**对上，否则云端报
+    `scene trigger value invalid`。
+
+    实测（2026-11-29）：
+        value_type=1 + value_json=true   → ❌ value invalid
+        value_type=4 + value_json=true   → ✅
+        value_type=1 + value_json=1      → ✅
+        value_type=4 + value_json=1      → ❌ value invalid
+
+    所以不能按「设备是不是代理」来定，得按值本身的类型定：
+        bool       → 4
+        int/float  → 1
+        str        → 5（真实场景里 nfc/user 这类字符串触发用 5）
+    """
+    if isinstance(value, bool):
+        return 4
+    if isinstance(value, (int, float)):
+        return 1
+    return 5
+
+
+def _trigger_label(value: Any, label: str) -> str:
+    """触发条件的 name —— 这行字会直接显示在米家 App 里。
+
+    ⚠️ 不能写「是 / 否」这种抽象词。用户看到「客厅主灯 是」完全不知道
+    什么情况下会触发。要说清**发生了什么**：
+        布尔  → 「打开」/「关闭」
+        数字  → 原样（如「亮度 50」）
+        字符串 → 原样
+    """
+    if isinstance(value, bool):
+        return "打开" if value else "关闭"
+    return label or "状态变化"
+
+
+def _is_event_prop(dev: dict[str, Any], siid: int, iid: int) -> bool:
+    """这个坐标是 `prop` 还是 `event`。
+
+    遥控器（`xiaomi.remote.mcn002`）的按键是**事件**不是属性：
+    spec 里 service 2 的 `events` 有 1012/1013/1014，`props` 里没有它们。
+    写场景时 key 必须是 `event.2.1012`，写成 `prop.2.1012` 云端查不到、
+    米家 App 也解析不出来。
+    """
+    urn = str(dev.get("urn") or "")
+    if not urn:
+        return False
+    try:
+        from . import spec as _spec
+
+        d = _spec.get(urn, allow_network=False)
+    except Exception:  # noqa: BLE001
+        return False
+    svc = (d.get("services") or {}).get(str(siid)) or {}
+    return str(iid) in (svc.get("events") or {})
+
+
+def _human_trigger(node: dict[str, Any], dev: dict[str, Any], raw_value: Any) -> str:
+    """把触发节点翻成一句人话，给界面用。
+
+    优先用节点名（来自米家 TCA，本身就是中文文案：「单击右键」「灯开」）。
+    退回 `_fmt_val`，但**绝不把 dict 直接 str() 出来** ——
+    `sub_props` 那种结构体是内部实现，糊到界面上就是：
+      「小米书房无线开关（双开）」= {'sub_props': {'attr': [{'key': ...
+    """
+    name = str(node.get("name") or "").strip()
+    if name:
+        return f"「{name}」"
+    if isinstance(raw_value, dict):
+        # 结构体没有可读文案时，只说是「某个按键事件」，不暴露内部结构
+        return f"「{dev.get('name')}」发生按键事件"
+    return f"「{dev.get('name')}」= {_fmt_val(raw_value)}"
+
+
+def _mihome_trigger_by_key(
+    dev: dict[str, Any], key: str, value: Any, label: str
+) -> dict[str, Any]:
+    """按完整 key（`prop.2.1` / `event.2.1012`）生成米家触发节点。
+
+    跟 `_mihome_prop_trigger` 的区别：这里 key 已经确定，不需要再靠 spec 判断
+    是 prop 还是 event —— 也就不会把遥控器的按键事件误当成属性。
+    """
+    model = str(dev.get("model") or "")
+
+    hit = mihome_scene_ids.find_launch(model, key, value)
+    if hit is None:
+        # 没精确命中时，再按「同 key 但值不同」找一次：遥控器左右键共用一个 key，
+        # AI 可能只给了 key 没给对 sub_props，此时至少给出可用的选项提示。
+        raise mihome_scene_ids.SceneIdUnknown(
+            f"米家云端没有「{model}」的 {key}={value} 这个触发条件。\n"
+            f"这台设备可能不支持作为自动化触发源（只读执行设备，或该型号场景能力未开放）。"
+        )
+
+    tca_value = hit.get("value")
+    out_value = tca_value if isinstance(tca_value, dict) else value
+
+    return _mihome_trigger(
+        key=mihome_scene_ids._norm_key(key, model),
+        name=f"{dev['name']} {hit.get('name') or _trigger_label(value, label)}",
+        value_json=out_value,
+        extra_json=_device_extra(dev),
+        value_type=int(hit.get("value_type") or _trigger_value_type(value)),
+        sc_id=int(hit["sc_id"]),
+    )
+
+
+def _mihome_prop_trigger(dev: dict[str, Any], siid: int, piid: int, value: Any, label: str) -> dict[str, Any]:
+    model = str(dev.get("model") or "")
+
+    # 事件和属性在米家里是两种 key 前缀，写错云端查不到对应条件。
+    prefix = "event" if _is_event_prop(dev, siid, piid) else "prop"
+    key = f"{prefix}.{siid}.{piid}"
+
+    # ⚠️ sc_id / value_type / value 都必须用云端给这台型号这个条件定义的值。
+    #
+    # 云端完全不校验 sc_id —— 给 1 也能建成功，回读还是 1。但米家 App 拿它去匹配
+    # 自己认识的条件，匹配不上 → 打开「编辑自动化」，触发条件里的单选框全空。
+    #
+    # value_type 也要照抄：不同型号同一个布尔值可能是 4（bool）也可能 1（int），
+    # 猜错云端直接拒 `scene trigger value invalid`。
+    hit = mihome_scene_ids.find_launch(model, key, value)
+    if hit is None:
+        raise mihome_scene_ids.SceneIdUnknown(
+            f"米家云端没有「{model}」的 {key}={value} 这个触发条件。\n"
+            f"这台设备可能不支持作为自动化触发源（只读执行设备，或该型号场景能力未开放）。"
+        )
+    sc_id = int(hit["sc_id"])
+
+    # ⚠️ value_json 要用 TCA 里的原值，不能用调用方传进来的。
+    #
+    # 遥控器这类 `sub_props` 型条件（value_type=6），米家要求 value_json 是一个
+    # 带 attr 的结构体，里面写清「按哪个键」：
+    #   {"sub_props": {"attr": [{"key": "prop.<model>.2.2", "value": 0,
+    #                            "value_type": 1}], "express": 0}}
+    # 调用方只会说「2.1012 这个事件」，说不出 attr 那一层。
+    tca_value = hit.get("value")
+    out_value = tca_value if isinstance(tca_value, dict) else value
+
+    return _mihome_trigger(
+        key=key,
+        # 名字用米家自己的（「单击左键」「开」），拼上设备名才读得懂
+        name=f"{dev['name']} {hit.get('name') or _trigger_label(value, label)}",
+        value_json=out_value,
+        extra_json=_device_extra(dev),
+        value_type=int(hit.get("value_type") or _trigger_value_type(value)),
+        sc_id=sc_id,
+    )
+
+
+# 米家动作节点的完整字段模板。
+#
+# 实测（2026-11-29）：只给 name/type/payload_json 三个字段会被云端拒，
+# 报 CheckTriggerConditionSrcKeyExtraValueValueTypeDuration。
+# 下面这些是从家里 126 条真实场景里逐字段抄出来的，**别删字段**：
+#   order / protocol_type / from / device_group_id / nested_scene_info /
+#   std_sa_id / option_ids / data_ver / need_fill 全部必需。
+_MIHOME_ACTION_DEFAULTS: dict[str, Any] = {
+    "group_id": 0,
+    "order": 1,
+    "type": 0,
+    "payload": "",
+    # ⚠️ sa_id **不能是 0**。实测报错 `scene action sa_id or from invalid`。
+    # 真实场景里 sa_id 是数据库自增 id（4913 之类），新建时给个非零占位即可 ——
+    # 实测 sa_id=1 就能通过，云端会自己分配真实 id。
+    "sa_id": 1,
+    "protocol_type": 1,
+    "from": 1,
+    "device_group_id": 0,
+    "nested_scene_info": None,
+    "std_sa_id": "",
+    "option_ids": [],
+    "data_ver": 0,
+    "need_fill": 0,
+}
+
+
+def _mihome_action(
+    name: str,
+    payload_json: dict[str, Any],
+    *,
+    atype: int = 0,
+    protocol_type: int = 1,
+    sa_id: int | None = None,
+) -> dict[str, Any]:
+    """按真实场景的字段模板生成一个米家动作节点。
+
+    `protocol_type`：set_power 系是 1，set_properties 系是 2
+    （从 126 条真实场景统计出来的，写错云端可能拒）。
+
+    `sa_id`：云端为「这个型号的这个具体动作」分配的 id，App 靠它匹配。
+    不传则保留模板里的值（只有不需要 App 解析的场景才这么用）。
+    """
+    node = dict(_MIHOME_ACTION_DEFAULTS)
+    node.update({
+        "name": name,
+        "type": atype,
+        "payload_json": dict(payload_json),
+        "protocol_type": protocol_type,
+    })
+    if sa_id is not None:
+        node["sa_id"] = int(sa_id)
+    # delay_time 是 payload 里的必需字段，缺了云端也会拒
+    node["payload_json"].setdefault("delay_time", 0)
+    return node
+
+
+# 「开关」属性的坐标。灯/浴霸/净化器/插座这类设备的开关几乎都在 2.1。
+_POWER_SIID_PIID = (2, 1)
+
+
+def _is_power_switch(dev: dict[str, Any], siid: int, piid: int, value: Any) -> bool:
+    """这个动作是不是「把设备开关拨到 on/off」。
+
+    只有这种语义才能用 `set_power`。别的属性（亮度、色温、温度）
+    必须走 `set_properties`，用 set_power 会被云端当成非法参数。
+    """
+    return (siid, piid) == _POWER_SIID_PIID and isinstance(value, bool)
 
 
 def _mihome_prop_action(dev: dict[str, Any], siid: int, piid: int, value: Any, label: str) -> dict[str, Any]:
-    return {
-        "name": f"{dev['name']} {label}",
-        "type": 0,
-        "payload_json": {"did": str(dev["did"]), "device_name": dev["name"], "model": dev.get("model", ""), "command": f"set_prop.{siid}.{piid}", "siid": siid, "piid": piid, "value": value},
+    """生成一个米家动作节点。
+
+    ⚠️ **command 不是我们决定的，是米家 TCA 决定的。**
+
+    不同型号的同一个「开灯」语义，command 完全不同：
+
+        yeelink.light.ceiling12  → set_power      value=["on","smooth",500]
+        xiaomi.switch.2wpro1     → set_properties value=[{siid:2,piid:1,value:true}]
+
+    所以这里**不再自己猜 command**，而是拿「设备型号 + 要设的属性/值」去
+    TCA 表里查米家自己定义的那条动作，原样照抄它的 command 和 value 形态。
+    查不到就报错，不要用兜底写法 —— 兜底出来的场景在 App 里是坏的。
+    """
+    did = str(dev["did"])
+    model = str(dev.get("model") or "")
+
+    # 用「属性坐标 + 值」去 TCA 里找米家定义的动作
+    want = [{"siid": siid, "piid": piid, "value": value}]
+    hit = mihome_scene_ids.find_action_by_prop(model, siid, piid, value)
+    if hit is None:
+        raise mihome_scene_ids.SceneIdUnknown(
+            f"米家云端没有「{model}」的 {siid}.{piid}={value} 这个动作。\n"
+            f"这台设备可能不支持被自动化控制（只读设备），或该型号的场景能力还没开放。"
+        )
+
+    tca_payload = hit.get("payload") or {}
+    command = mihome_scene_ids.norm_command(str(tca_payload.get("command") or ""), model)
+    sa_id = int(hit["sa_id"])
+
+    # 照抄 TCA 的 value 形态（这是米家认得的写法），只把 did 换成要控制的那台。
+    #
+    # 见过三种：
+    #   [{siid,piid,value}]      set_properties
+    #   ["on","smooth",500]      set_power（ceiling12 这种）
+    #   "on"                     set_power（lamp2 这种裸字符串）
+    tca_value = tca_payload.get("value")
+    if isinstance(tca_value, list) and tca_value and isinstance(tca_value[0], dict):
+        new_value: Any = [
+            {
+                "did": did,
+                "siid": int(item.get("siid", siid)),
+                "piid": int(item.get("piid", piid)),
+                "value": item.get("value"),
+            }
+            for item in tca_value
+        ]
+    elif isinstance(tca_value, list) and tca_value:
+        new_value = list(tca_value)
+    elif isinstance(tca_value, str):
+        new_value = tca_value
+    elif isinstance(tca_value, dict):
+        new_value = dict(tca_value)
+    else:
+        new_value = [{"did": did, "siid": siid, "piid": piid, "value": value}]
+
+    payload: dict[str, Any] = {
+        "command": command,
+        "did": did,
+        "device_name": dev["name"],
+        "model": model,
+        "value": new_value,
     }
+    # set_properties 系在真实场景里还带 siid/piid 顶层字段
+    if command.startswith("set_properties"):
+        payload["siid"] = siid
+        payload["piid"] = piid
+
+    # 动作名直接用米家自己的（「开」「关」「打开」「关闭」），
+    # 这才是 App 里显示、也是用户看得懂的那行字。
+    name = str(hit.get("name") or "") or label or f"设置 {siid}.{piid}"
+
+    return _mihome_action(
+        name,
+        payload,
+        protocol_type=int(tca_payload.get("protocol_type") or (1 if command == "set_power" else 2)),
+        sa_id=sa_id,
+    )
 
 
 def _mihome_virtual_event_trigger(meta: dict[str, Any], label: str) -> dict[str, Any]:
@@ -497,11 +975,10 @@ def _mihome_virtual_event_trigger(meta: dict[str, Any], label: str) -> dict[str,
 
 
 def _mihome_virtual_event_action(meta: dict[str, Any], label: str) -> dict[str, Any]:
-    return {
-        "name": f"触发中枢事件：{meta['event_name']} ({label})",
-        "type": 0,
-        "payload_json": {"did": str(meta["hub_did"]), "device_name": "小米中枢网关", "command": f"action.{meta['siid']}.{meta['aiid']}", "siid": meta["siid"], "aiid": meta["aiid"], "value": [{"piid": 1, "value": meta["event_name"]}]},
-    }
+    return _mihome_action(
+        f"触发中枢事件：{meta['event_name']} ({label})",
+        {"did": str(meta["hub_did"]), "device_name": "小米中枢网关", "command": f"action.{meta['siid']}.{meta['aiid']}", "siid": meta["siid"], "aiid": meta["aiid"], "value": [{"piid": 1, "value": meta["event_name"]}]},
+    )
 
 
 def _compile_mihome_actions(actions: list[dict[str, Any]], profile: dict[str, Any], desc_list: list[str]) -> list[dict[str, Any]]:
@@ -511,15 +988,29 @@ def _compile_mihome_actions(actions: list[dict[str, Any]], profile: dict[str, An
         if kind == "speaker_tts":
             sp = _dev_or_err(profile, str(a.get("did") or ""), "小爱音箱")
             txt = str(a.get("text") or "提醒").strip()
-            out.append({
-                "name": f"{sp['name']} 播报：{txt}",
-                "type": 0,
-                "payload_json": {"did": str(sp["did"]), "device_name": sp["name"], "model": sp.get("model", ""), "command": "tts", "value": txt},
-            })
+            out.append(_mihome_action(
+                f"{sp['name']} 播报：{txt}",
+                {"did": str(sp["did"]), "device_name": sp["name"], "model": sp.get("model", ""), "command": "tts", "value": txt},
+            ))
             desc_list.append(f"小爱「{sp['name']}」播报：{txt}")
         elif kind == "cloud_push":
             txt = str(a.get("text") or "自动化通知").strip()
-            out.append({"name": f"米家推送：{txt}", "type": 1, "payload_json": {"command": "push", "value": txt}})
+            # ⚠️ 推送动作的 payload 结构是 **title + desc**，不是 command + value。
+            #
+            # 实测（2026-11-29）：原来写成 {"command": "push", "value": txt}，
+            # 云端直接拒：`scene action payload desc invalid`（scene_edit.go:4662
+            # CheckActionTypePayload）。从家里真实场景抄出来的结构是：
+            #   {"delay_time": 0, "title": "智能通知", "desc": "电脑超时未关"}
+            #   protocol_type = 2（不是 1）
+            #
+            # 顺带说明：真实场景里 type=1 且 protocol_type=2 才是「发通知」，
+            # type=1 + protocol_type=1 是别的语义。
+            out.append(_mihome_action(
+                f"发送「{txt}」",
+                {"title": "智能通知", "desc": txt},
+                atype=1,
+                protocol_type=2,
+            ))
             desc_list.append(f"米家推送：{txt}")
         elif kind == "device_prop":
             dev = _dev_or_err(profile, str(a.get("did") or ""), "执行")
@@ -540,21 +1031,34 @@ def _sanitize_nodes(nodes: list[dict[str, Any]], dev_map: dict[str, dict[str, An
     与其在三个地方各记一遍，不如在出口统一兜底 —— 少一个入口能写错。
     """
     for n in nodes:
-        if str(n.get("type")) != "deviceInput":
+        ntype = str(n.get("type"))
+        if ntype not in ("deviceInput", "deviceGet", "varGet", "varChange"):
             continue
         props = n.setdefault("props", {})
-        did = str(props.get("did") or "")
-        dev = dev_map.get(did) or {}
-        if "preload" not in props:
-            props["preload"] = True
-        if str(props.get("dtype") or "") not in ("boolean", "int", "float"):
-            siid = props.get("siid")
-            piid = props.get("piid")
-            if siid is not None and piid is not None:
-                props["dtype"] = _miot_dtype(dev, int(siid), int(piid), props.get("v1"))
+        if ntype in ("deviceInput", "deviceGet"):
+            did = str(props.get("did") or "")
+            dev = dev_map.get(did) or {}
+            if "preload" not in props:
+                props["preload"] = True
+            if str(props.get("dtype") or "") not in ("boolean", "int", "float"):
+                siid = props.get("siid")
+                piid = props.get("piid")
+                if siid is not None and piid is not None:
+                    props["dtype"] = _miot_dtype(dev, int(siid), int(piid), props.get("v1"))
+                else:
+                    # 事件类 deviceInput（有 eiid 无 piid）真机上也不带 dtype
+                    props.pop("dtype", None)
+
+        # operator 兜底：任何一条生成路径漏了归一化，都在这里被拦下。
+        # 这一步会**抛异常**而不是静默改值 —— 静默改会让「用户想要的比较」
+        # 和「实际部署的比较」悄悄不一致，比直接报错危险得多。
+        if "operator" in props:
+            if ntype in ("varGet", "varChange"):
+                props["operator"] = normalize_var_operator(props["operator"])
             else:
-                # 事件类 deviceInput（有 eiid 无 piid）真机上也不带 dtype
-                props.pop("dtype", None)
+                dt = str(props.get("dtype") or "")
+                if dt:  # 事件类节点没有 dtype，也就没有 operator
+                    props["operator"] = normalize_operator(props["operator"], dt)
     return nodes
 
 
@@ -612,26 +1116,89 @@ def compile_spec(
                 mh_trigs.append({"name": lbl, "key": f"user.geofence.{mode}", "value_json": mode, "extra_json": {"mode": mode}})
                 trig_descs.append(lbl)
             elif kind == "schedule":
+                # ⚠️ 米家定时用的是 **crontab 表达式**，不是 "HH:MM"。
+                #
+                # 实测（2026-11-29，从家里 126 条真实米家场景里挖出来的）：
+                #   key:        "timer.crontab"
+                #   value_json: "0 30 5 * * * *"        ← 秒 分 时 日 月 周 年
+                #   value_type: 5
+                #   extra_json: {"time_zone": "Asia/Shanghai"}
+                #   protocol_type: 2
+                #
+                # 之前写的是 key="timer.clock" + value_json="08:00"，
+                # 云端直接拒收：CheckTriggerConditionSrcKeyExtraValueValueTypeDuration。
                 hhmm = str(t.get("time_hhmm") or "08:00")
-                mh_trigs.append({"name": f"定时 {hhmm}", "key": "timer.clock", "value_json": hhmm, "extra_json": {}})
+                try:
+                    hh, mm = hhmm.split(":")[:2]
+                    hh_i, mm_i = int(hh), int(mm)
+                except (ValueError, TypeError):
+                    hh_i, mm_i = 8, 0
+                hhmm = f"{hh_i:02d}:{mm_i:02d}"
+                # 字段要**按真实场景原样补齐**，少一个云端就报
+                # CheckTriggerConditionSrcKeyExtraValueValueTypeDuration。
+                # 下面这份是从家里真实定时场景逐字段抄的，别删字段。
+                mh_trigs.append({
+                    "id": 0,
+                    "order": 1,
+                    "src": "timer",
+                    "key": "timer.crontab",
+                    "extra": "",
+                    "name": f"{hhmm} 每天",
+                    "value": "",
+                    "value_type": 5,
+                    "extra_json": {"time_zone": "Asia/Shanghai"},
+                    "value_json": f"0 {mm_i} {hh_i} * * * *",
+                    "protocol_type": 2,
+                    "sc_id": 12,
+                    "from": 0,
+                    "value_operation": 0,
+                    "std_sc_id": "",
+                    "duration": 0,
+                    "option_ids": [],
+                    "data_ver": 0,
+                    "need_fill": 0,
+                })
                 trig_descs.append(f"定时 {hhmm}")
             else:
                 dev = _dev_or_err(profile, str(t.get("did") or ""), "触发")
-                d_siid, d_piid = _default_siid_piid(dev, "trigger")
-                siid = int(t.get("siid") or d_siid)
-                piid = int(t.get("piid") or d_piid)
                 val = t.get("value", True)
-                mh_trigs.append(_mihome_prop_trigger(dev, siid, piid, val, _fmt_val(val)))
-                trig_descs.append(f"「{dev['name']}」= {_fmt_val(val)}")
+                # ⚠️ 优先用 AI 给的 `key`（`prop.2.1` / `event.2.1012`）。
+                #
+                # 遥控器/无线开关的按键是 **event**，不是 prop；同一个 key 上还有
+                # 左右键之分（靠 value.sub_props 区分）。这些信息只有 TCA 有，
+                # 用 siid/piid 猜出来的坐标（比如把「单击右键」当成 2.1）必然编译失败。
+                # 所以：AI 给了 key 就用 key，没给才退回 siid/piid。
+                raw_key = str(t.get("key") or "").strip()
+                if raw_key:
+                    key = raw_key
+                else:
+                    d_siid, d_piid = _default_siid_piid(dev, "trigger")
+                    siid = int(t.get("siid") or d_siid)
+                    piid = int(t.get("piid") or d_piid)
+                    prefix = "event" if _is_event_prop(dev, siid, piid) else "prop"
+                    key = f"{prefix}.{siid}.{piid}"
+                node = _mihome_trigger_by_key(dev, key, val, _fmt_val(val))
+                mh_trigs.append(node)
+                # ⚠️ 用节点自己算出来的名字（「小米书房无线开关（双开） 单击右键」），
+                # 不要拿 value 去 format —— 遥控器按键的 value 是 sub_props 结构体，
+                # `str(dict)` 会把原始 JSON 直接糊到界面上：
+                #   「小米书房无线开关（双开）」= {'sub_props': {'attr': [{'key': ...
+                # 用户看不懂，而且那是内部实现细节。
+                trig_descs.append(_human_trigger(node, dev, val))
         mh_acts = _compile_mihome_actions(spec_obj.actions, profile, act_descs)
         mihome_scene = {
             "name": full_name,
             "enable": True,
-            "type": 0,
+            # ⚠️ 云端场景的 type 是 1，不是 0（实测：家里 126 条真实场景都是 1）。
+            # value_format 同样是必填，缺了会报 `scene trigger extra invalid` ——
+            # 这个报错名字看着像触发字段的问题，实际缺的是**顶层**的 value_format，
+            # 排查时很容易往触发节点上找（我在这上面绕了很久）。
+            "type": 1,
+            "value_format": 1,
             "home_id": home_id,
             "scene_trigger": {"express": 0 if spec_obj.trigger_logic == "any" else 1, "triggers": mh_trigs},
             "scene_condition": {"express": 0, "conditions": []},
-            "scene_action": {"mode": 0, "actions": mh_acts},
+            "scene_action": {"mode": 1, "actions": mh_acts},
         }
     elif placement == "gateway_only":
         nb = _NodeBuilder()
@@ -685,7 +1252,14 @@ def compile_spec(
             mihome_scene = {
                 "name": _with_prefix(f"{spec_obj.name}(云端触发)", prefix),
                 "enable": True,
+                # type=0 是合法的（实测家里 85 条是 0、41 条是 1；0 偏「碰碰贴/手动」，
+                # 1 偏「自动化」）。云端触发这条链路走 0 没问题。
                 "type": 0,
+                # ⚠️ value_format 是**顶层必填**，126 条真实场景无一例外都是 1。
+                # 缺了会报 `scene trigger extra invalid` —— 这个报错名字极具误导性，
+                # 看着像触发节点字段的问题，实际缺的是顶层这个字段。
+                # 上面 mihome_only 分支一直有，这个分支漏了（同一份协议两处实现，漂移了）。
+                "value_format": 1,
                 "home_id": home_id,
                 "scene_trigger": {"express": 0, "triggers": mh_trigs or [{"name": "手动/云端触发", "key": "user.manual", "value_json": True, "extra_json": {}}]},
                 "scene_condition": {"express": 0, "conditions": []},
@@ -744,10 +1318,13 @@ def compile_spec(
                 "name": _with_prefix(f"{spec_obj.name}(云端执行)", prefix),
                 "enable": True,
                 "type": 0,
+                # ⚠️ 顶层 value_format 必填（实测 126/126 条真实场景都是 1）。
+                # 缺了报 `scene trigger extra invalid`，报错名字指向触发节点，极具误导性。
+                "value_format": 1,
                 "home_id": home_id,
                 "scene_trigger": {"express": 0, "triggers": [sc_trig]},
                 "scene_condition": {"express": 0, "conditions": []},
-                "scene_action": {"mode": 0, "actions": mh_acts},
+                "scene_action": {"mode": 1, "actions": mh_acts},
             }
 
     human_summary: dict[str, Any] = {

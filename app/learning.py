@@ -77,25 +77,52 @@ def scan_user_feedback(*, min_evidence: int = 1) -> dict[str, Any]:
     learned: list[dict[str, Any]] = []
 
     # ---- 信号 1：用户删掉的托管规则 ----
+    #
+    # ⚠️ 不能把所有 deleted 都当成「用户不满意」。踩过的坑：
+    # 开发时建的测试场景（`[AP] TEST ...`）部署完要回收，删掉后这里就把
+    # 「自动开设备 / 自动关设备」各记一次负反馈，于是系统「学会」两条规矩：
+    #   「这家人删掉过『自动开设备』类规则」
+    #   「这家人删掉过『自动关设备』类规则」
+    # 之后每次 AI 规划都会看到这两句，开始反问「你确定希望它自动执行吗」——
+    # 用户从来没表达过这个偏好，是我们自己造的。
+    #
+    # 而且这两条规则一旦写进去就赖着不走：底层记录被清理掉之后，
+    # 规则还在（证据没了，结论还在），更没法自动纠正。
+    #
+    # 判据（任一条成立就不算用户反馈）：
+    #   1. 名字带测试标记 —— 我们自己建的
+    #   2. 从来没启用过 —— 用户没真正用过，谈不上「不喜欢」
+    #      （和下面「停用」那条同一个道理：部署默认是停用状态）
+    def _is_test_artifact(m: dict[str, Any]) -> bool:
+        name = str(m.get("name") or "")
+        # TEST/测试/验证 是我们自己测试时的命名习惯
+        return any(mark in name for mark in ("TEST", "test", "测试", "验证"))
+
+    # 「曾经启用过」是两条信号共用的口径：部署默认是停用状态，
+    # 没启用过就谈不上「用户不喜欢」。
+    _ever_enabled: set[str] = set()
+    for lg in store.list_audit_logs(limit=5000, action="toggle_managed"):
+        if (lg.get("detail") or {}).get("enable"):
+            _ever_enabled.add(str(lg.get("target_id") or ""))
+
     deleted = [
         m for m in store.list_managed_automations(include_deleted=True)
         if m.get("status") == "deleted"
+        and not _is_test_artifact(m)
+        and str(m.get("id")) in _ever_enabled
     ]
+
     # ---- 信号 2：用户**主动停用**的托管规则 ----
     # ⚠️ 不能只看 `enabled == False`：聊天路径部署时默认就是停用状态
     # （「先停用，确认无误后再启用」），那是**我们自己的默认值**，不是用户不满。
     # 早期实现把它当成负反馈，于是规则刚建好、后台清理任务一跑，
     # 系统立刻「学会」一条「这家人停用过 XX 类规则」并注入每次 AI 提示词 —— 凭空捏造的规矩。
     # 正确口径：必须**曾经启用过**，之后才被关掉。
-    _ever_enabled: set[str] = set()
-    for lg in store.list_audit_logs(limit=5000, action="toggle_managed"):
-        d = lg.get("detail") or {}
-        if d.get("enable"):
-            _ever_enabled.add(str(lg.get("target_id") or ""))
     disabled = [
         m for m in store.list_managed_automations()
         if not m.get("enabled") and m.get("status") == "active"
         and str(m.get("id")) in _ever_enabled
+        and not _is_test_artifact(m)   # 测试产物不是用户偏好
     ]
 
     # ---- 信号 3：部署失败过的（audit_logs） ----

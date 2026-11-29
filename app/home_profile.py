@@ -261,13 +261,58 @@ def find_device_candidates(profile: dict[str, Any], did_or_name: str) -> list[di
 
 
 def compact_prompt_context(profile: dict[str, Any], *, max_devices: int = 80) -> str:
-    """将家庭画像压缩为低 token、高信噪比的结构化提示词上下文。"""
+    """将家庭画像压缩为低 token、高信噪比的结构化提示词上下文。
+
+    ⚠️ 截断必须「按重要性」而不是「按数组顺序」，并且要**如实告诉 AI 截掉了多少**。
+
+    踩过的坑：家里 185 台设备，旧实现直接 `devices[:80]`。
+    「小米书房无线开关（双开）」排在第 156 位，AI 根本看不到它，
+    于是回答「没有名为双开版无线开关的设备」—— 不是没这台设备，是 AI 没看见。
+    而且它不知道自己没看见，所以不会说「我看不全」，只会笃定地说「没有」。
+
+    更糟的是：被截掉的 105 台里有 15 个开关/遥控器，全是**能做触发源**的，
+    恰恰是用户最常拿来编自动化的那类设备。
+    """
+    devs = profile.get("devices") or []
+    total = len(devs)
+
+    # 排序：能被用作触发/执行的设备优先，纯传感器/摄像头这类靠后。
+    # 这里不查 TCA（那是网络调用），只按 role 给一个粗排 —— 目的是别让
+    # 「开关、遥控器、灯」这类主角被一堆传感器挤出去。
+    _PRIORITY = {
+        "wall_switch": 0, "remote": 0, "bridge_switch": 0,
+        "light": 1, "plug": 1, "curtain": 1,
+        "climate": 2, "speaker": 2,
+        "presence": 3, "motion": 3, "contact": 3, "illuminance": 3,
+        "sensor": 4, "other": 5,
+    }
+    # 在线优先、双端可达优先，但**不能**因此把离线设备整批挤掉
+    # （离线设备也可能是用户要配的触发源，只是暂时没通电）。
+    ordered = sorted(
+        enumerate(devs),
+        key=lambda pair: (
+            _PRIORITY.get(str(pair[1].get("role") or "other"), 5),
+            0 if pair[1].get("online") else 1,
+            pair[0],   # 同优先级保持原顺序，结果稳定可复现
+        ),
+    )
+    shown = [d for _, d in ordered[:max_devices]]
+    hidden = total - len(shown)
+
     lines = [
         f"家庭：{profile.get('home_name', '未命名')} (home_id={profile.get('home_id', '')})",
-        f"设备总数：{profile.get('device_count', 0)}，房间数：{profile.get('room_count', 0)}",
-        "可用设备列表（格式：did | 名称 | 房间 | 角色 | 接入侧 | 在线）：",
+        f"设备总数：{profile.get('device_count', total)}，房间数：{profile.get('room_count', 0)}",
     ]
-    for d in (profile.get("devices") or [])[:max_devices]:
+    if hidden > 0:
+        # 必须显式说清楚。否则 AI 会把「我没看到」说成「不存在」。
+        lines.append(
+            f"⚠️ 下面只列出 {len(shown)} 台（按「开关/遥控器 > 灯/插座/窗帘 > 空调/音箱 > "
+            f"传感器」的优先级挑的），**另有 {hidden} 台没列出来**。"
+            f"如果用户提到的设备不在列表里，不要断言「没有这台设备」，"
+            f"应当先用设备查询工具（按名字模糊搜）确认，或请用户说得更具体。"
+        )
+    lines.append("可用设备列表（格式：did | 名称 | 房间 | 角色 | 接入侧 | 在线）：")
+    for d in shown:
         side = "双端" if (d.get("in_gateway") and d.get("in_cloud")) else ("中枢" if d.get("in_gateway") else "仅云端")
         cal = d.get("calibration") or {}
         cal_note = f" [校准:{','.join(f'{k}={v}' for k, v in cal.items() if k != 'spec_hints')}]" if cal else ""

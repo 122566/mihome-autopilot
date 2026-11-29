@@ -9,10 +9,51 @@ import time
 from contextlib import suppress
 from typing import Any
 
-from .central_link import CentralLink, LinkError
+from .central_link import CentralLink, LinkError, PasscodeRejected
 from . import config, store, xiaomi_cloud
 
 log = logging.getLogger("autopilot.gateway")
+
+
+class GatewayBusinessError(Exception):
+    """网关**接受连接但拒绝了这次请求**（参数不合法之类）。
+
+    与 `LinkError` 的关键区别：连接是好的，不需要重连、不需要新登录码。
+    上层应该把 message 原样展示给用户（它是网关给的，含具体哪个参数错了），
+    而不是触发重连。
+    """
+
+    def __init__(self, message: str, *, method: str = "") -> None:
+        super().__init__(message)
+        self.method = method
+
+
+# 网关「请求参数不合法」的错误码。实测 -10002 覆盖：
+# Invalid node parameter / Invalid dtype / Invalid operator / Invalid cfg.version 等。
+_BUSINESS_ERROR_CODES = {-10002, -10003, -10004, -10005, -10006}
+
+
+def _is_business_error(exc: BaseException) -> bool:
+    """判断一个 LinkError 到底是「网关拒了这次请求」还是「连接坏了」。
+
+    网关的业务错误是**一段 JSON 文本**（`{"code": -10002, "message": "..."}`），
+    连接层的错误则是中文描述（「中枢网关未连接」「调用超时」）。
+    所以按「能不能解析出 code 字段」来判定，比匹配字符串更稳。
+    """
+    text = str(exc).strip()
+    if not text.startswith("{"):
+        return False
+    try:
+        obj = json.loads(text)
+    except (ValueError, TypeError):
+        return False
+    if not isinstance(obj, dict):
+        return False
+    code = obj.get("code")
+    try:
+        return int(code) in _BUSINESS_ERROR_CODES
+    except (TypeError, ValueError):
+        return False
 
 
 def _sha(obj: Any) -> str:
@@ -57,7 +98,12 @@ class GatewayManager:
             port = int(port or gw_cfg.get("port") or 80)
 
             if not host and hub_did and xiaomi_cloud.logged_in():
-                for h in xiaomi_cloud.find_hubs():
+                # ⚠️ find_hubs() 是同步 httpx（云端最高 25s 超时），必须丢线程池。
+                # 直接在事件循环里调会把 WS 保活、聊天 SSE、进化循环一起冻住。
+                # 下面 fetch_passcode 早就用了 to_thread，这里漏了 —— 同一个函数里
+                # 两种标准并存，说明是遗漏而不是有意为之。
+                _hubs = await asyncio.to_thread(xiaomi_cloud.find_hubs)
+                for h in _hubs:
                     if str(h.get("did")) == hub_did:
                         host = str(h.get("localip") or "").strip()
                         break
@@ -105,6 +151,16 @@ class GatewayManager:
                     if "round one" in str(exc) or "长度" in str(exc):
                         log.warning("Gateway handshake short packet (attempt %d/3), retrying: %s", attempt + 1, exc)
                         continue
+                    self._state = "error"
+                    self._detail = str(exc)
+                    raise
+                except PasscodeRejected as exc:
+                    # 网关**明确拒绝**了这个码 —— 这是唯一能确认「码废了」的信号。
+                    # 必须立刻作废缓存，否则下一轮自动重连会拿到同一个死码，
+                    # 形成「一直重连、一直失败」的死循环（用户看到的永远是
+                    # 「登录码错误或已过期」，但系统其实没去取新码）。
+                    await cand.close()
+                    xiaomi_cloud.invalidate_passcode(hub_did)
                     self._state = "error"
                     self._detail = str(exc)
                     raise
@@ -195,6 +251,30 @@ class GatewayManager:
         if self._link is None or not self._link.connected:
             raise LinkError("中枢网关未连接")
         return await self._link.call(method, params or {}, timeout=timeout)
+
+    async def try_call(self, method: str, params: Any = None, timeout: float = 10.0) -> Any:
+        """`call` 的「业务错误不杀连接」版本。
+
+        网关返回 `{"code": -10002, "message": "Invalid node parameter:..."}` 时，
+        意思是**这次请求的参数不对**，连接本身是好的 —— 用户改一下参数重试即可。
+        但 `call` 会把它当 `LinkError` 抛出去，上层看到 `LinkError` 就以为「连接断了」，
+        于是触发重连、重新要登录码，把一次「参数写错了」放大成「整个网关掉线」。
+
+        实测踩过：部署一张图时节点参数非法（-10002），结果连接被判定为异常，
+        重连需要新的 6 位码，用户看到的是「登录码错误或已过期」——
+        完全误导，真实原因是编译器生成错了参数。
+
+        所以写操作（建/改/删图）一律走这里：业务错误包成 `GatewayBusinessError`
+        （调用方可以原样展示给用户），只有真正的传输层问题才继续是 `LinkError`。
+        """
+        if self._link is None or not self._link.connected:
+            raise LinkError("中枢网关未连接")
+        try:
+            return await self._link.call(method, params or {}, timeout=timeout)
+        except LinkError as exc:
+            if _is_business_error(exc):
+                raise GatewayBusinessError(str(exc), method=method) from exc
+            raise
 
     # ------------------------------------------------------------ 读接口
     async def get_devices(self) -> dict[str, dict[str, Any]]:
@@ -299,7 +379,7 @@ class GatewayManager:
             "userData": {"name": name},
         }
         body = {"id": gid, "nodes": nodes, "cfg": cfg}
-        await self.call("setGraph", body, timeout=20.0)
+        await self.try_call("setGraph", body, timeout=20.0)
         # 读回复核
         live = await self.get_graph(gid)
         ok = len(live.get("nodes") or []) == len(nodes)
@@ -308,14 +388,28 @@ class GatewayManager:
         return {"gid": gid, "ok": ok, "node_count": len(nodes)}
 
     def _check_managed_graph(self, gid: str, name: str = "", *, allow_unmanaged: bool = False) -> None:
+        """确认这张图是本项目托管的，才允许改/删。
+
+        ⚠️ 信任锚是**台账**（`store.find_managed_by_gid`），不是名字前缀。
+        以前这里还有一条 `name.startswith("[AP]")` 的兜底 —— 已删除，原因：
+
+        前缀是**名字里的一段文本**，而名字来自客户端输入。任何能调
+        `create_graph`/`update_graph` 的路径都能起一个叫 `[AP] xxx` 的图，
+        于是前缀检查形同虚设，等于「谁写对了前缀谁就能改」。
+
+        代价是：如果台账丢了（比如 data/ 被删）但网关上还有本工具建的图，
+        这些图会被判成「非托管」而拒绝修改。这是**有意的取舍** ——
+        宁可让用户手工确认一次，也不要留一个只看名字就放行的口子。
+        """
         if allow_unmanaged:
             return
         if store.find_managed_by_gid(str(gid)) is not None:
             return
-        prefix = str(config.load().get("managed_prefix") or "[AP]")
-        if prefix and name.startswith(prefix):
-            return
-        raise LinkError(f"安全护栏拦截：中枢自动化 {gid}（{name or '未命名'}）不是本项目托管规则")
+        raise LinkError(
+            f"安全护栏拦截：中枢自动化 {gid}（{name or '未命名'}）不在本项目的托管台账里，"
+            "拒绝修改。如果它确实是本工具建的，可能台账丢了 —— "
+            "请到「自动化」页面确认，或手工在极客版后台操作。"
+        )
 
     async def update_graph(
         self,
@@ -363,7 +457,7 @@ class GatewayManager:
         cfg["enable"] = bool(enable)
         cfg["userData"] = {**(cfg.get("userData") or {}), "name": name}
         body = {"id": str(gid), "nodes": nodes, "cfg": cfg}
-        await self.call("setGraph", body, timeout=20.0)
+        await self.try_call("setGraph", body, timeout=20.0)
         live = await self.get_graph(gid)
         ok = _sha(live.get("nodes") or []) == _sha(nodes)
         store.add_audit_log("system", "gateway_update_graph", "gateway_graph", str(gid), {"name": name, "ok": ok, "backup_id": backup_id})
@@ -379,7 +473,7 @@ class GatewayManager:
         store.create_backup("gateway_cfg", gid, cfg, managed_id=managed_id, reason="before_toggle")
         new_cfg = dict(cfg)
         new_cfg["enable"] = bool(enable)
-        await self.call("changeGraphConfig", new_cfg, timeout=15.0)
+        await self.try_call("changeGraphConfig", new_cfg, timeout=15.0)
         return {"gid": str(gid), "enable": bool(enable)}
 
     async def delete_graph(self, gid: str, *, managed_id: str = "", allow_unmanaged: bool = False) -> dict[str, Any]:
@@ -394,7 +488,7 @@ class GatewayManager:
             managed_id=managed_id,
             reason="before_delete",
         )
-        await self.call("deleteGraph", {"id": str(gid)}, timeout=15.0)
+        await self.try_call("deleteGraph", {"id": str(gid)}, timeout=15.0)
         store.add_audit_log("system", "gateway_delete_graph", "gateway_graph", str(gid), {"backup_id": backup_id})
         return {"gid": str(gid), "deleted": True, "backup_id": backup_id}
 

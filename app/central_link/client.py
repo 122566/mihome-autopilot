@@ -231,14 +231,14 @@ class CentralLink:
         if dt == DT_ERROR:
             # 实测：6 位码不正确/已过期时，网关在读到我方 R1 后立刻回一个空 body 的
             # ERROR(4)。同样的行为在官方极客版页面上表现为「登录码错误，请重新获取登录码」。
-            raise PasscodeRejected("登录码错误或已过期，请重新获取新的 6 位码")
+            raise PasscodeRejected("登录码错误或已过期。请到米家 App → 中枢网关 → 设置 → 局域网控制 里查看 6 位登录码，重新填写")
         if dt != DT_ECJPAKE_R1:
             raise LinkError(f"期望 ECJPAKE_ROUND_ONE(32)，实收 {dt}")
         ctx.read_round_one(body)
         await self._send(DT_ECJPAKE_R2, ctx.write_round_two())
         dt, body = await self._recv(T_ECJPAKE)
         if dt == DT_ERROR:
-            raise PasscodeRejected("登录码错误或已过期，请重新获取新的 6 位码")
+            raise PasscodeRejected("登录码错误或已过期。请到米家 App → 中枢网关 → 设置 → 局域网控制 里查看 6 位登录码，重新填写")
         if dt != DT_ECJPAKE_R2:
             raise LinkError(f"期望 ECJPAKE_ROUND_TWO(33)，实收 {dt}")
         try:

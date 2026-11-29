@@ -290,8 +290,19 @@ def take_pending(token: str, claimed_action: dict[str, Any] | None = None) -> di
         if now - rec["at"] > _PENDING_TTL:
             _PENDING.pop(token, None)
             raise ValueError("这个待确认方案已过期（超过 30 分钟）。请重新生成。")
-        if claimed_action is not None and _digest(claimed_action) != rec["digest"]:
-            raise ValueError("提交的方案内容与生成时不一致，已拒绝执行。请重新生成方案。")
+        if claimed_action is not None:
+            # ⚠️ 必须剔除 confirm_token 再算摘要。
+            #
+            # `issue_pending` 是对**不含 token** 的原始 action 算的摘要，
+            # 然后返回 `{**action, "confirm_token": token}` 给前端。
+            # 前端点「确认执行」时把这张卡片原样回传 → 带了 confirm_token
+            # → 摘要必然不等 → 100% 报「提交的方案内容与生成时不一致」。
+            # （实测：聊天里点确认永远失败，用户只能重新生成，然后再次失败。）
+            claimed_wo_token = {
+                k: v for k, v in claimed_action.items() if k != "confirm_token"
+            }
+            if _digest(claimed_wo_token) != rec["digest"]:
+                raise ValueError("提交的方案内容与生成时不一致，已拒绝执行。请重新生成方案。")
         _PENDING.pop(token, None)  # 一次性
         return rec["action"]
 
@@ -603,9 +614,21 @@ async def t_diagnose_automation(args: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         return _err(f"读取自动化列表失败：{exc}")
 
+    # ⚠️ 画像提到循环外。原来每轮都 `_profile()`，而它要反序列化 185 台设备的
+    # 大 JSON（实测 1.07ms/次）—— 30 条自动化就白花 30ms，纯浪费。
+    prof = _profile()
+    # 日志行按 gid 预分组，避免 O(自动化数 × 日志行数) 的重复扫描
+    rows_by_gid: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        rows_by_gid.setdefault(r["gid"], []).append(r)
+
     report: list[dict[str, Any]] = []
+    # 只对「日志最多的前 12 条」拉图结构：诊断目的是找问题，不是给每条都做全量解剖。
+    # 每条 get_graph 都是一次网关 RPC，30 条串起来能把界面卡住好几秒。
+    by_activity = sorted(graphs.keys(), key=lambda g: -len(rows_by_gid.get(g, [])))
+    detail_budget = set(by_activity[:12])
     for gid, meta in graphs.items():
-        g_rows = [r for r in rows if r["gid"] == gid]
+        g_rows = rows_by_gid.get(gid, [])
         if not g_rows and not gid_filter:
             continue
         per_node: dict[str, int] = {}
@@ -627,21 +650,24 @@ async def t_diagnose_automation(args: dict[str, Any]) -> dict[str, Any]:
             "errors": errs[:8],
             "verdict": _verdict(g_rows, per_node, errs),
         }
-        # 用图结构把「哪个节点没被走到」翻成中文
-        try:
-            full = await gw_manager().get_graph(gid)
-            missing = []
-            for n in full.get("nodes") or []:
-                nid = str(n.get("id") or "")
-                if nid and nid not in per_node and str(n.get("type")) in (
-                    "deviceOutput", "varSetNumber", "varSetString", "condition", "delay"
-                ):
-                    lbl = _node_label(n, _profile())
-                    missing.append(lbl)
-            if missing:
-                item["never_reached"] = missing[:8]
-        except Exception:  # noqa: BLE001
-            pass
+        # 用图结构把「哪个节点没被走到」翻成中文。
+        # 只对日志最活跃的前 12 条做 —— 每条 get_graph 都是一次网关 RPC，
+        # 对全部自动化都拉一遍会把界面卡住好几秒，而诊断价值集中在出问题的那几条。
+        if gid in detail_budget:
+            try:
+                full = await gw_manager().get_graph(gid)
+                missing = []
+                for n in full.get("nodes") or []:
+                    nid = str(n.get("id") or "")
+                    if nid and nid not in per_node and str(n.get("type")) in (
+                        "deviceOutput", "varSetNumber", "varSetString", "condition", "delay"
+                    ):
+                        lbl = _node_label(n, prof)   # prof 已提到循环外
+                        missing.append(lbl)
+                if missing:
+                    item["never_reached"] = missing[:8]
+            except Exception:  # noqa: BLE001
+                pass
         report.append(item)
 
     report.sort(key=lambda x: (x["log_rows"] == 0, -x["log_rows"]))

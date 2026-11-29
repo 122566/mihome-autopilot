@@ -137,7 +137,10 @@ class ChatJob:
                 pass
 
     def subscribe(self) -> asyncio.Queue:
-        q: asyncio.Queue = asyncio.Queue()
+        # ⚠️ 必须有上限。上面 publish 用的是 put_nowait 并 catch 了 QueueFull，
+        # 但队列无上限时那个保护永远不会触发 —— 浏览器卡住/网速慢时
+        # 事件会无限堆积在内存里，一个慢连接就能把进程撑大。
+        q: asyncio.Queue = asyncio.Queue(maxsize=256)
         self.subs.add(q)
         return q
 

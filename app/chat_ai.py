@@ -125,7 +125,15 @@ class ChatAI:
         got_any = False
 
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as cli:
+            # ⚠️ read timeout 必须跟 _IDLE_TIMEOUT 对齐，不能沿用 self.timeout（90s）。
+            #
+            # 否则上游静默时 `aiter_lines()` 会一直阻塞到 90 秒才抛，
+            # 而下面那个 25 秒的空闲判断**根本没机会执行** —— 它只在收到新行时才检查。
+            # 用户感受就是「卡住两分钟才报错」，而不是「25 秒就告诉我上游卡了」。
+            _tmo = httpx.Timeout(
+                connect=15.0, read=_IDLE_TIMEOUT, write=15.0, pool=15.0
+            )
+            async with httpx.AsyncClient(timeout=_tmo) as cli:
                 async with cli.stream(
                     "POST", self._url("/chat/completions"), headers=self._headers(), json=payload
                 ) as r:
@@ -147,11 +155,18 @@ class ChatAI:
                                 f"模型 {_IDLE_TIMEOUT:.0f} 秒没有任何输出，疑似上游卡住，已中止。"
                                 "请重发一次，或在设置里换个模型。"
                             )
-                        n_ev += 1
-                        last_ev = now
+                        # ⚠️ 只在收到**有效数据**时才算「活着」。
+                        #
+                        # 原来无条件 `last_ev = now`，连空行、`: ping` 心跳都算一次，
+                        # 于是上游只发心跳不发内容时，25 秒空闲检测永远不会触发 ——
+                        # 用户看到的是「一直在转圈，什么都不出来」。
                         if not line or not line.startswith("data:"):
                             continue
                         chunk = line[5:].strip()
+                        if not chunk:
+                            continue
+                        n_ev += 1
+                        last_ev = now
                         if chunk == "[DONE]":
                             break
                         try:

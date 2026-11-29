@@ -30,9 +30,67 @@ _SNAPSHOT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "miot_
 _SNAPSHOT: dict[str, Any] | None = None
 
 
+# 官方 MIoT spec 只给英文时的人工译名。
+#
+# 为什么需要：MIoT 官方数据**中英混排** —— 同一个 spec 里
+# 有的服务叫「虚拟服务」，有的属性叫「Status」「Current Position」。
+# 用户打开详情页看到 `窗帘电机 · Status 属于 Closing` 是读不懂的，
+# 但 spec 里确实就只有这两个英文词。
+#
+# 只收「高频且含义无歧义」的，遇到不认识的保持原文 —— 乱猜比不翻更糟。
+_EN_CN = {
+    "Switch Status": "开关状态",
+    "Status": "状态",
+    "Current Position": "当前位置",
+    "Target Position": "目标位置",
+    "Motor Control": "电机控制",
+    "No Motion Duration": "无人持续时长",
+    "Has Someone Duration": "有人持续时长",
+    "Illumination": "光照度",
+    "PM2.5": "PM2.5",
+    "PM2.5 Density": "PM2.5 浓度",
+    "Voltage": "电压",
+    "Battery Level": "电池电量",
+    "Battery": "电池电量",
+    "Temperature": "温度",
+    "Relative Humidity": "相对湿度",
+    "Device Manufacturer": "设备厂商",
+    "Device Model": "设备型号",
+    "Device Serial Number": "设备序列号",
+    "Current Firmware Version": "当前固件版本",
+    # 窗帘/电机状态取值
+    "Opening": "正在打开",
+    "Closing": "正在关闭",
+    "Obstacle Stop": "遇阻停止",
+    "Stop": "停止",
+    "Pause": "暂停",
+    "Open": "打开",
+    "Close": "关闭",
+    # 动作
+    "Emit Virtual Event": "上报虚拟事件",
+    "Toggle": "翻转开关",
+    "Set Position": "设置位置",
+    # 通用状态
+    "Low": "偏低",
+    "Medium": "中等",
+    "High": "偏高",
+    "Normal": "正常",
+    "Weak": "弱",
+    "Strong": "强",
+    "On": "开启",
+    "Off": "关闭",
+    "Online": "在线",
+    "Offline": "离线",
+    "Idle": "空闲",
+    "Charging": "充电中",
+    "Charging Complete": "充电完成",
+}
+
+
 def clean(name: str) -> str:
     s = _PAREN_RE.sub("", str(name or "")).translate(_T2S).strip()
-    return re.sub(r"\s+", " ", s)
+    s = re.sub(r"\s+", " ", s)
+    return _EN_CN.get(s, s)
 
 
 def _safe(urn: str) -> str:

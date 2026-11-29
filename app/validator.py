@@ -393,6 +393,35 @@ def _check_learned_guards(
             warnings.append(f"注意已学习规则「{r['title']}」：{r['content']}")
 
 
+def _validate_operators(graph: dict[str, Any], errors: list[str]) -> None:
+    """检查每个节点的 operator 是否被网关接受。
+
+    存在的理由：这个 bug 的形态是「编译绿灯、网关红灯」——
+    编译层校验全过，用户看到 validation.ok=true 放心点部署，
+    然后网关甩一个 `-10002 Invalid operator` 回来。
+    所以必须在**部署前**就把算子问题变成 visible error。
+
+    判据与编译器共用 `normalize_operator`，保证两层不会漂移。
+    """
+    from .compiler import OperatorError, normalize_operator, normalize_var_operator
+
+    for n in graph.get("nodes") or []:
+        ntype = str(n.get("type"))
+        props = n.get("props") or {}
+        if "operator" not in props:
+            continue
+        nid = str(n.get("id") or "?")
+        try:
+            if ntype in ("varGet", "varChange"):
+                normalize_var_operator(props["operator"])
+            elif ntype in ("deviceInput", "deviceGet"):
+                dt = str(props.get("dtype") or "")
+                if dt:
+                    normalize_operator(props["operator"], dt)
+        except OperatorError as exc:
+            errors.append(f"节点 {nid}({ntype})：{exc}")
+
+
 def validate_plan(
     plan: dict[str, Any],
     home_profile: dict[str, Any],
@@ -412,6 +441,7 @@ def validate_plan(
 
     if plan.get("gateway_graph"):
         _validate_gateway_graph(plan["gateway_graph"], dev_map, hub_dids, errors, warnings)
+        _validate_operators(plan["gateway_graph"], errors)
     if plan.get("mihome_scene"):
         _validate_mihome_scene(plan["mihome_scene"], prefix, errors, warnings)
     if not plan.get("gateway_graph") and not plan.get("mihome_scene"):
@@ -471,9 +501,12 @@ def validate_plan(
                 warnings.append(cav)
             if reasons:
                 where = "仅中枢本地" if bp.get("preferred_placement") == "gateway_only" else "仅米家云端"
+                other = "只用米家自动化" if bp.get("preferred_placement") == "gateway_only" else "只用中枢极客版"
                 errors.append(
                     f"你选的执行位置「{where}」做不了这条自动化：" + "；".join(reasons)
-                    + "。请改成「智能推荐」（让系统自己选），或者去掉做不到的那部分。"
+                    # 可视化编排里没有「智能推荐」这个选项，只能二选一，
+                    # 所以提示要给出**它实际能点的那个按钮**。
+                    + f"。可以换成「{other}」，或者去掉做不到的那部分再试。"
                 )
     except Exception as exc:  # noqa: BLE001
         warnings.append(f"执行位置检查未完成：{exc}")

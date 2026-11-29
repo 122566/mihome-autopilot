@@ -32,11 +32,102 @@ _ACT_SET = {"deviceOutput", "varSetNumber", "varSetString", "delay"}
 
 
 def _fmt_val(v: Any) -> str:
+    """取值 → 人话。
+
+    注意 list 不能 `json.dumps` 出来（用户会看到 `[2]`），
+    枚举值要先过 `_vals()` 翻成中文名；这里只兜「没有 spec 可查」的情况。
+    """
+    if v is None:
+        return "空"
     if isinstance(v, bool):
         return "开启" if v else "关闭"
-    if isinstance(v, (list, dict)):
+    if isinstance(v, (list, tuple)):
+        return "、".join(_fmt_val(x) for x in v) if v else "空"
+    if isinstance(v, dict):
         return json.dumps(v, ensure_ascii=False)
     return str(v)
+
+
+# 网关算子的中文写法。`include` 直接写 "属于" 比留英文好读。
+_OP_CN = {
+    "=": "是", "!=": "不是", ">": "大于", ">=": "不小于",
+    "<": "小于", "<=": "不大于",
+    "include": "属于", "notInclude": "不属于", "not_include": "不属于",
+    "between": "介于",
+}
+
+
+def _vals(v: Any, urn: str, siid: Any, piid: Any) -> str:
+    """枚举型取值渲染：`[2]` → 「有人」（查 MIoT spec 的取值表）。
+
+    这是「用户看不懂」最主要的来源：`Status include [2]` 里那个 `[2]`
+    对用户毫无意义，但 spec 里明确写着 2 = 有人。
+    查不到就退回数字，**不编造**。
+    """
+    items = v if isinstance(v, (list, tuple)) else [v]
+    out = []
+    for x in items:
+        nm = ""
+        try:
+            nm = spec.value_name(urn, siid, piid, x)
+        except Exception:  # noqa: BLE001 — spec 缺数据不该让整个详情页崩
+            nm = ""
+        out.append(nm or _fmt_val(x))
+    return "、".join(out)
+
+
+def _ms_text(ms: Any) -> str:
+    """毫秒 → 人话。
+
+    亚秒不取整成 0（`0.5 秒` 比 `0 秒` 准确），整分/整时不显示成 `60000 秒`。
+    """
+    try:
+        n = float(ms)
+    except (TypeError, ValueError):
+        return str(ms)
+    if n <= 0:
+        return "0 秒"
+    if n >= 3600000 and n % 3600000 == 0:
+        return f"{n / 3600000:g} 小时"
+    if n >= 60000 and n % 60000 == 0:
+        return f"{n / 60000:g} 分钟"
+    if n >= 1000:
+        return f"{n / 1000:g} 秒"
+    return f"{n:g} 毫秒"
+
+
+def _prop_label(urn: str, siid: Any, piid: Any) -> str:
+    """属性名。查不到就用「属性 2.1」这种坐标，至少不会显示英文类型名。"""
+    nm = ""
+    try:
+        nm = spec.prop_name(urn, siid, piid)
+    except Exception:  # noqa: BLE001
+        nm = ""
+    return nm or f"属性 {siid}.{piid}"
+
+
+def _action_label(urn: str, siid: Any, aiid: Any) -> str:
+    """动作名（deviceOutput 的 aiid）。
+
+    以前直接打印 `触发动作 4.1 (None)` —— siid.aiid 是坐标不是名字，
+    括号里还是 `_fmt_val(props['value'])` 而 deviceOutput 根本没有 value 字段，
+    于是永远显示 None。这是用户看到的最莫名其妙的一行。
+    """
+    try:
+        d = spec.get(urn, allow_network=False)
+        svc = (d.get("services") or {}).get(str(siid)) or {}
+        nm = spec.clean((svc.get("actions") or {}).get(str(aiid)) or "")
+    except Exception:  # noqa: BLE001
+        nm = ""
+    if nm:
+        return nm
+    # 查不到动作名时，退一步用服务名 + 动作编号，比光秃秃的 4.1 有用
+    svc_name = ""
+    try:
+        svc_name = spec.service_name(urn, siid)
+    except Exception:  # noqa: BLE001
+        svc_name = ""
+    return f"{svc_name}的「动作 {aiid}」" if svc_name else f"动作 {siid}.{aiid}"
 
 
 def parse_mihome_scene(scene: dict[str, Any], managed_prefix: str = "[AP]") -> dict[str, Any]:
@@ -114,29 +205,98 @@ def _describe_node(n: dict[str, Any], dev_map: dict[str, dict[str, Any]], var_ma
     if ntype in ("deviceInput", "deviceOutput", "deviceGet"):
         siid, piid, eiid, aiid = props.get("siid"), props.get("piid"), props.get("eiid"), props.get("aiid")
         if eiid is not None:
-            ev = spec.event_name(urn, siid, eiid) or f"事件 {siid}.{eiid}"
-            args = props.get("args") or []
-            extra = f" ({args[0].get('v1')})" if args and isinstance(args[0], dict) and args[0].get("v1") else ""
-            summary = f"{dev_name} · {ev}{extra}"
+            # 事件名优先级：① 参数里的虚拟事件名（网关虚拟事件/情景键，
+            # args=[{piid:1, operator:'=', v1:'关客厅灯'}] → 直接就是名字）
+            # ② MIoT spec 的官方事件名 ③ 坐标兜底。
+            # 原来只看 ②，虚拟事件会显示成「事件 2.1008 (None)」。
+            ev = ""
+            for a in (props.get("args") or []):
+                if isinstance(a, dict) and isinstance(a.get("v1"), str) and a["v1"].strip():
+                    ev = a["v1"].strip()
+                    break
+            if not ev:
+                ev = spec.event_name(urn, siid, eiid)
+            if ev:
+                summary = f"{dev_name} · 收到「{ev}」"
+            else:
+                summary = f"{dev_name} · 收到一个事件（该型号无官方名称）"
         elif aiid is not None:
-            val = props.get("value")
-            summary = f"{dev_name} · 触发动作 {siid}.{aiid} ({_fmt_val(val)})"
+            # 动作：用 spec 里的动作中文名，而不是 siid.aiid 坐标。
+            act = _action_label(urn, siid, aiid)
+            # `ins` 是动作的入参。对网关的「上报虚拟事件」来说，
+            # ins=[{piid:1, value:'关闭客厅摄像机'}] 里的 value **就是事件名** ——
+            # 这才是用户真正关心的内容（到底发了什么事件）。
+            # 以前整段丢掉，用户只看到「Emit Virtual Event」，等于什么都没说。
+            detail = ""
+            parts = []
+            for i in (props.get("ins") or []):
+                if not isinstance(i, dict):
+                    continue
+                if i.get("value") not in (None, ""):
+                    parts.append(str(i["value"]))
+                elif i.get("id"):
+                    parts.append("变量内容")
+            if parts:
+                detail = "「" + "、".join(parts) + "」"
+            summary = f"{dev_name} · {act}{detail}"
         elif piid is not None:
-            pn = spec.prop_name(urn, siid, piid) or f"属性 {siid}.{piid}"
+            pn = _prop_label(urn, siid, piid)
+            op_raw = str(props.get("operator") or "=")
+            op_cn = _OP_CN.get(op_raw, op_raw)
             if ntype == "deviceInput":
-                summary = f"{dev_name} · {pn} {props.get('operator', '=')} {_fmt_val(props.get('v1'))}"
+                if op_raw in ("include", "notInclude", "not_include", "between"):
+                    val = _vals(props.get("v1"), urn, siid, piid)
+                    if op_raw == "between":
+                        val = f"{val} ~ {_vals(props.get('v2'), urn, siid, piid)}"
+                else:
+                    val = _fmt_val(props.get("v1"))
+                summary = f"{dev_name} · {pn} {op_cn} {val}"
             elif ntype == "deviceOutput":
                 summary = f"{dev_name} · {pn} → {_fmt_val(props.get('value'))}"
             else:
-                summary = f"读取 {dev_name} · {pn}"
+                # deviceGet 是「查当前值再比较」，光写「读取 XX」丢掉比较条件，
+                # 用户看不出这条闸门到底在卡什么。
+                if op_raw in ("include", "notInclude", "not_include"):
+                    val = _vals(props.get("v1"), urn, siid, piid)
+                    summary = f"确认 {dev_name} · {pn} {op_cn} {val}"
+                elif props.get("v1") is not None:
+                    summary = f"确认 {dev_name} · {pn} {op_cn} {_fmt_val(props.get('v1'))}"
+                else:
+                    summary = f"读取 {dev_name} · {pn}"
     elif ntype == "statusLast":
-        sec = round(float(props.get("timeout") or 0) / 1000.0, 1)
-        summary = f"状态持续保持满 {sec} 秒"
+        summary = f"状态持续保持满 {_ms_text(props.get('timeout'))}"
     elif ntype == "delay":
-        sec = round(float(props.get("delay") or 0) / 1000.0, 1)
-        summary = f"延时等待 {sec} 秒"
+        # ⚠️ delay 节点的时长在 **props.timeout**，不是 props.delay。
+        # （写 props.delay 会永远拿到 None，显示成「延时等待 None」。）
+        # cfg 里还有一份 {unit:'min', value:10} 的人类可读形式，优先用它 ——
+        # 它保留了用户当初填的单位（10 分钟 比 600 秒 更贴近原意）。
+        txt = ""
+        cu, cv = str((cfg or {}).get("unit") or ""), (cfg or {}).get("value")
+        if cu and cv is not None:
+            unit_cn = {"hour": "小时", "min": "分钟", "minute": "分钟",
+                       "second": "秒", "s": "秒", "ms": "毫秒"}.get(cu)
+            if unit_cn:
+                txt = f"{cv:g} {unit_cn}" if isinstance(cv, (int, float)) else f"{cv} {unit_cn}"
+        if not txt:
+            txt = _ms_text(props.get("timeout"))
+        # 0 秒延时是编译器自动塞的占位节点，说「延时等待 0 秒」
+        # 只会让用户以为哪里配错了。
+        summary = "（无实际延时）" if txt in ("0 秒", "") else f"延时等待 {txt}"
     elif ntype == "alarmClock":
-        summary = f"定时 {int(props.get('hour', 0)):02d}:{int(props.get('minute', 0)):02d} (星期 {props.get('week', [])})"
+        hhmm = f"{int(props.get('hour', 0)):02d}:{int(props.get('minute', 0)):02d}"
+        week = props.get("week") or []
+        # week 为空 = 每天都触发（网关语义），不能显示成「星期 []」。
+        # 网关的星期是 0=周日…6=周六，这里转成中文，用户才对得上日历。
+        if not week:
+            when = "每天"
+        else:
+            names = ["日", "一", "二", "三", "四", "五", "六"]
+            try:
+                days = sorted({int(w) % 7 for w in week})
+                when = "周" + "、".join(names[d] for d in days)
+            except (TypeError, ValueError):
+                when = "每周"
+        summary = f"{when} {hhmm} 定时触发"
     elif ntype in ("varGet", "varChange", "varSetNumber", "varSetString"):
         vid = str(props.get("id") or "")
         sc = str(props.get("scope") or "global")

@@ -3,12 +3,12 @@
 # 为什么需要这一层
 
 免 AI 的「可视化编排」如果直接暴露 `siid/piid`，对普通用户就是天书 ——
-他能看懂「书房灯」，但看不懂 `2.1 = false`。之前那个表单就是这个毛病：
+他能看懂「客厅主灯」，但看不懂 `2.1 = false`。之前那个表单就是这个毛病：
 让用户自己填属性号，等于把最不该给人的东西给了人。
 
 这里的做法：按**设备角色**推导出人类语言的动作与状态。
 
-    设备：书房灯（light）
+    设备：客厅主灯（light）
       ├─ 状态：开着 / 关着            ← 可用于「触发」和「附加条件」
       └─ 动作：打开 / 关闭 / 调亮度    ← 只用于「执行动作」
 
@@ -19,6 +19,7 @@
 """
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from . import device_facts, spec
@@ -195,6 +196,44 @@ def _find_prop(urn: str, kind: str, *, only_write: bool = False) -> dict[str, An
     # 跳过设备信息(1)/电池(3)/时间(4)/历史(8) 这类服务，它们不是用户想控的东西
     skip_siid = {"1", "3", "4", "6", "7", "8"}
 
+    # 第零轮：按 MIoT 属性的**语义 type** 找，这是唯一不会歧义的办法。
+    #
+    # 实测 `xiaomi.switch.2wpro1` 有两个服务都叫「开关」：
+    #   service 2  prop 1  type=property:on      ← 真正的开关（米家场景用的就是 2.1）
+    #   service 5  prop 1  type=...:light        ← 指示灯
+    # 按中文名匹配会先撞上 5.1，于是「开关」被当成 5.1 —— 用户选完部署被云端拒。
+    _TYPE_HINT = {
+        "power": "property:on",
+        "brightness": "property:brightness",
+        "color_temp": "property:color-temperature",
+        "position": "property:current-position",
+        "target_position": "property:target-position",
+        "temperature": "property:temperature",
+        "target_temperature": "property:target-temperature",
+        "mode": "property:mode",
+        "fan_level": "property:fan-level",
+        "humidity": "property:relative-humidity",
+        "pm2_5": "property:pm2.5-density",
+        "illumination": "property:illumination",
+    }
+    want_type = _TYPE_HINT.get(kind)
+    if want_type:
+        for sid, svc in svcs.items():
+            if str(sid) in skip_siid:
+                continue
+            props = svc.get("props") or {}
+            meta = svc.get("prop_meta") or {}
+            for pid, pname in props.items():
+                m = meta.get(str(pid)) or {}
+                ptype = str(m.get("type") or "")
+                if want_type not in ptype:
+                    continue
+                acc = m.get("access") or []
+                if only_write and acc and "write" not in acc:
+                    continue
+                return {"siid": int(sid), "piid": int(pid), "name": str(pname),
+                        "format": str(m.get("format") or ""), "access": acc}
+
     # 第一轮：属性名**以精确表里的值开头** —— 直接返回，不参与打分。
     # 用前缀而不是完全相等：实测领普 ES2 的属性名是
     #   「有人无人(极客版用无人状态取反判断有人，不用勾选全部有人)」
@@ -335,6 +374,49 @@ def _spec_driven_props(dev: dict[str, Any], role: str) -> list[dict[str, Any]]:
                 })
         except Exception:  # noqa: BLE001
             pass
+
+    # 兜底：上面按角色什么都没推导出来时，看看是不是「按键类」设备。
+    #
+    # ⚠️ 这段必须放在 if/elif 链**外面**、return 之前，不能写成 `else`。
+    # 遥控器（`xiaomi.remote.mcn002`，书房无线开关双开）在 profile 里 role 是
+    # `wall_switch`，会命中上面的 `elif role in ("plug","wall_switch")` 分支 ——
+    # 那个分支走 `add("power")`，找不到 `property:on` 就 return 了，根本到不了 else。
+    # 结果 triggers/actions 全空，界面上表现为「设备列表里没有这台设备」。
+    #
+    # 按键是 **event** 不是 prop，所以从 spec 的 events 里展开。
+    # 一个 event 可能有多个语义（同一 2.1012 靠 value.sub_props 区分左右键），
+    # 这部分只能由 TCA 补全，这里先给出「有这个按键」的粗粒度条目。
+    if not out:
+        out.extend(_event_props(dev))
+    return out
+
+
+def _event_props(dev: dict[str, Any]) -> list[dict[str, Any]]:
+    """从 spec 的 events 里展开按键（遥控器、场景开关这类）。"""
+    urn = str(dev.get("urn") or "")
+    if not urn:
+        return []
+    try:
+        d = spec.get(urn, allow_network=False)
+    except Exception:  # noqa: BLE001
+        return []
+
+    out: list[dict[str, Any]] = []
+    for sid, svc in (d.get("services") or {}).items():
+        if not str(sid).isdigit():
+            continue
+        events = svc.get("events") or {}
+        for eid, ename in events.items():
+            if not str(eid).isdigit():
+                continue
+            nm = str(ename or f"事件{eid}")
+            out.append({
+                "siid": int(sid), "piid": int(eid), "kind": "event",
+                # 按键只能当触发源，不能当执行器
+                "action": None, "state": nm,
+                "trigger_only": True, "action_only": False,
+                "value_map": {}, "src_name": nm,
+            })
     return out
 
 
@@ -346,8 +428,186 @@ def _model_override(model: str) -> list[dict[str, Any]] | None:
     return None
 
 
-def device_capabilities(dev: dict[str, Any]) -> dict[str, Any]:
-    """给一台设备推导出「能当触发器吗、能当执行器吗、有哪些可选动作」。"""
+def _all_spec_props(dev: dict[str, Any]) -> set[tuple[int, int]]:
+    """这台设备 spec 里的**全部**属性坐标（不看角色、不过滤）。"""
+    urn = str(dev.get("urn") or "")
+    if not urn:
+        return set()
+    try:
+        d = spec.get(urn, allow_network=False)
+    except Exception:  # noqa: BLE001
+        return set()
+    out: set[tuple[int, int]] = set()
+    for sid, svc in (d.get("services") or {}).items():
+        if not str(sid).isdigit():
+            continue
+        for pid in (svc.get("props") or {}):
+            if str(pid).isdigit():
+                out.add((int(sid), int(pid)))
+    return out
+
+
+def _tca_props(model: str, kind: str) -> list[dict[str, Any]] | None:
+    """直接从米家 TCA 表里读出这个型号能当 kind 的属性清单。
+
+    返回 None 表示这个型号查不到 TCA（调用方回退到 spec 推导）。
+    返回 [] 表示查到了但米家不支持这种用法。
+
+    为什么以 TCA 为准而不是 spec：spec 只描述设备**有什么属性**，
+    不描述**米家场景开放哪些**。`xiaomi.switch.2wpro1` 的 spec 里
+    service 2 和 service 5 各有一个叫「开关」的 `property:on`（主开关 vs 指示灯），
+    按 spec 猜会挑错，而 TCA 明确写着米家用的是 2.1。
+    """
+    try:
+        from . import mihome_scene_ids
+
+        models = mihome_scene_ids._models()
+    except Exception:  # noqa: BLE001
+        return None
+    entry = models.get(str(model))
+    if entry is None:
+        return None
+
+    out: list[dict[str, Any]] = []
+    if kind == "trigger":
+        # ⚠️ 去重必须带上 value，不能只看 (siid, piid)。
+        #
+        # 遥控器（`xiaomi.remote.mcn002`）的 7 个按键事件全挂在 `2.1012/2.1013/2.1014`
+        # 这三个坐标上，靠 `value.sub_props.attr[0].value` 区分左右键：
+        #   2.1012 + attr[2.2]=0 → 单击左键
+        #   2.1012 + attr[2.2]=1 → 单击右键   ← 只看坐标会被当成重复删掉
+        # 第一次实现只按坐标去重，7 条被压成 3 条，右键全丢。
+        seen: set[str] = set()
+        for it in entry.get("launch") or []:
+            key = mihome_scene_ids._norm_key(str(it.get("key") or ""), str(model))
+            head, _, tail = key.partition(".")
+            parts = tail.split(".")
+            if len(parts) < 2 or not parts[0].isdigit() or not parts[1].isdigit():
+                continue
+            siid, piid = int(parts[0]), int(parts[1])
+            val = it.get("value")
+            # 坐标 + 值 一起做键，同一个坐标上的不同按键才是不同条目
+            sig = json.dumps([siid, piid, val], ensure_ascii=False, sort_keys=True)
+            if sig in seen:
+                continue
+            seen.add(sig)
+
+            # sub_props 型的值（遥控器按键）：同一个坐标靠它区分左右键，
+            # 所以「触发时要原样带回去的值」必须留着，见下面的 value 字段。
+            out.append({
+                "siid": siid,
+                "piid": piid,
+                # 米家的文案就是用户看得懂的那句（「单击左键」「单击右键」）
+                "label": str(it.get("name") or key),
+                # 事件型（遥控器按键）没有「值」可填，前端要渲染成「按下即触发」
+                "kind": "event" if head == "event" else (
+                    "bool" if isinstance(val, bool) else (
+                        "number" if isinstance(val, (int, float)) else "string"
+                    )
+                ),
+                "value_map": {},
+                "options": [],
+                "is_event": head == "event",
+                # 触发时要原样带回去的那个值（遥控器靠它区分左右键）
+                "value": val,
+                "value_type": int(it.get("value_type") or 0),
+                "sc_id": int(it["sc_id"]) if it.get("sc_id") else None,
+            })
+        return out
+
+    for it in entry.get("action_list") or []:
+        pl = it.get("payload") or {}
+        cmd = mihome_scene_ids._norm_command(pl.get("command"), str(model))
+        val = pl.get("value")
+        # 只收「设某个属性」和「开关」这两类；toggle/set_scene 这种没坐标的跳过
+        if isinstance(val, list) and val and isinstance(val[0], dict):
+            first = val[0]
+            if first.get("siid") is None or first.get("piid") is None:
+                continue
+            out.append({
+                "siid": int(first["siid"]),
+                "piid": int(first["piid"]),
+                "label": str(it.get("name") or cmd),
+                "kind": "bool" if isinstance(first.get("value"), bool) else "number",
+                "value_map": {},
+                "options": [],
+            })
+        elif cmd == "set_power" and (isinstance(val, str) or isinstance(val, bool)
+                                     or (isinstance(val, list) and val and isinstance(val[0], str))):
+            out.append({
+                "siid": 2,
+                "piid": 1,
+                "label": str(it.get("name") or "开关"),
+                "kind": "bool",
+                "value_map": {},
+                "options": [],
+            })
+    # 同一坐标只留第一条
+    dedup: list[dict[str, Any]] = []
+    seen2: set[tuple[int, int]] = set()
+    for it in out:
+        k = (it["siid"], it["piid"])
+        if k in seen2:
+            continue
+        seen2.add(k)
+        dedup.append(it)
+    return dedup
+
+
+def _tca_allows(model: str, kind: str, siid: int, piid: int) -> bool | None:
+    """米家云端 TCA 表里，这个型号的这个属性能不能当 kind（trigger/action）。
+
+    返回 None 表示「查不到这个型号的 TCA」—— 调用方决定怎么处理。
+    返回 True/False 表示米家明确支持/不支持。
+
+    为什么要这个：MIoT spec 列的是**设备全部属性**，但米家场景只开放其中一部分。
+    比如 `xiaomi.switch.2wpro1` 的 spec 里有 5.1，可 TCA 里只有 2.1 和 3.x 事件。
+    界面照着 spec 列出来，用户选 5.1 就会在部署时被云端拒 —— 这正是用户截图报的错。
+    """
+    try:
+        from . import mihome_scene_ids
+
+        models = mihome_scene_ids._models()
+    except Exception:  # noqa: BLE001
+        return None
+    entry = models.get(str(model))
+    if entry is None:
+        return None
+
+    if kind == "trigger":
+        for it in entry.get("launch") or []:
+            key = mihome_scene_ids._norm_key(str(it.get("key") or ""), str(model))
+            if key == f"prop.{siid}.{piid}" or key == f"event.{siid}.{piid}":
+                return True
+        return False
+
+    for it in entry.get("action_list") or []:
+        val = (it.get("payload") or {}).get("value")
+        if isinstance(val, list) and val and isinstance(val[0], dict):
+            first = val[0]
+            if first.get("siid") is None or first.get("piid") is None:
+                continue
+            if int(first["siid"]) == int(siid) and int(first["piid"]) == int(piid):
+                return True
+    # set_power 系：value 里没有坐标，按约定算在 2.1
+    if (int(siid), int(piid)) == (2, 1):
+        for it in entry.get("action_list") or []:
+            cmd = mihome_scene_ids._norm_command(
+                (it.get("payload") or {}).get("command"), str(model)
+            )
+            if cmd == "set_power":
+                return True
+    return False
+
+
+def device_capabilities(
+    dev: dict[str, Any], *, placement: str = ""
+) -> dict[str, Any]:
+    """给一台设备推导出「能当触发器吗、能当执行器吗、有哪些可选动作」。
+
+    `placement` 为 `mihome_only` 时，会按米家 TCA 表**过滤掉云端不支持的属性**，
+    避免用户选到「spec 里有、米家场景不认」的属性后在部署阶段失败。
+    """
     role = str(dev.get("role") or "other")
     model = str(dev.get("model") or "")
     facts = device_facts.facts_for(model)
@@ -386,12 +646,81 @@ def device_capabilities(dev: dict[str, Any]) -> dict[str, Any]:
     # 不上报属性的设备：结构上有属性，但永远不会有事件流过来
     unreported = bool(facts.get("unreported"))
 
+    # 米家模式下按云端 TCA 过滤：spec 里有但米家场景不开放的属性要剔掉，
+    # 否则用户选完会在部署时被云端拒（`scene trigger value invalid` 之类）。
+    cloud_mode = str(placement or "").strip() in ("mihome_only", "both")
+    dropped: list[str] = []
+
+    # 米家模式下**以 TCA 为准**：它直接告诉我们「这个型号米家开放了哪些条件和动作」，
+    # 比从 spec 猜准得多（spec 分不清主开关和指示灯，两者都叫「开关」）。
+    if cloud_mode:
+        tca_trig = _tca_props(model, "trigger")
+        tca_acts = _tca_props(model, "action")
+        if tca_trig is not None or tca_acts is not None:
+            # dropped = spec 里有、但米家场景没开放的属性。
+            # ⚠️ 必须拿 **spec 全集** 比，不能用 props —— props 是按角色推导的
+            # 子集，拿它比会把「米家支持但角色推导没覆盖」的属性也算成被剔除
+            # （第一次写就这么错了，界面显示「不支持 2.1」，而 2.1 恰恰是支持的）。
+            spec_all = _all_spec_props(dev)
+            tca_keys = {
+                (it["siid"], it["piid"]) for it in (tca_trig or []) + (tca_acts or [])
+            }
+            # ⚠️ 纯事件设备（遥控器）不报 dropped。
+            #
+            # 遥控器的场景能力全在 spec 的 **events** 里（1012/1013/1014），
+            # 而 `_all_spec_props` 只收 props。拿 props 去减 events 必然把
+            # 「设备信息 1.x / 按键类型 2.2 / 电量 3.1003」全算成「被剔除」，
+            # 界面上给这台设备挂一个「（能力受限）」的牌子 —— 纯属噪音。
+            # 这类设备的 prop 本来就不该出现在场景能力里。
+            only_events = bool(tca_trig) and all(
+                str(it.get("kind") or "") == "event" for it in tca_trig
+            ) and not tca_acts
+            dropped = [] if only_events else [
+                f"{siid}.{piid}"
+                for (siid, piid) in sorted(spec_all - tca_keys)
+            ]
+
+            def _mk(items: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
+                return [
+                    {k: v for k, v in it.items() if k != "is_event"}
+                    for it in (items or [])
+                ]
+
+            return {
+                "did": dev.get("did"),
+                "name": dev.get("name"),
+                "room": dev.get("room_name"),
+                "role": role,
+                "has_spec": has_spec,
+                "role_label": meta.get("label") or facts.get("label") or role,
+                "online": bool(dev.get("online")),
+                "in_gateway": bool(dev.get("in_gateway")),
+                "in_cloud": bool(dev.get("in_cloud", True)),
+                "triggerable": bool(tca_trig),
+                "actionable": bool(tca_acts),
+                "triggers": _mk(tca_trig),
+                "actions": _mk(tca_acts),
+                "unreported": unreported,
+                "battery": bool(facts.get("battery")),
+                "dropped_by_cloud": dropped,
+                "source": "tca",
+                "note": (
+                    f"这台设备有 {len(dropped)} 个属性米家场景用不了，已从列表里隐藏"
+                    if dropped else ""
+                ),
+            }
+
     trig = []
     for p in props:
         if p.get("action_only"):
             continue
         if unreported:
             continue
+        if cloud_mode:
+            ok = _tca_allows(model, "trigger", p["siid"], p["piid"])
+            if ok is False:
+                dropped.append(f"触发 {p['siid']}.{p['piid']}")
+                continue
         trig.append({
             "siid": p["siid"], "piid": p["piid"],
             "label": p.get("state") or p.get("action") or f"{p['siid']}.{p['piid']}",
@@ -406,6 +735,11 @@ def device_capabilities(dev: dict[str, Any]) -> dict[str, Any]:
             continue
         if p.get("action") is None:
             continue
+        if cloud_mode:
+            ok = _tca_allows(model, "action", p["siid"], p["piid"])
+            if ok is False:
+                dropped.append(f"动作 {p['siid']}.{p['piid']}")
+                continue
         item = {
             "siid": p["siid"], "piid": p["piid"],
             "label": p.get("action"),
@@ -429,38 +763,100 @@ def device_capabilities(dev: dict[str, Any]) -> dict[str, Any]:
         "role_label": meta.get("label") or facts.get("label") or role,
         "online": bool(dev.get("online")),
         "in_gateway": bool(dev.get("in_gateway")),
+        # 米家云端可达。profile 里已经有这个字段（扫描时算好的），
+        # 老数据可能没有，按「可达」处理 —— 米家 App 里能看到的设备基本都能控。
+        "in_cloud": bool(dev.get("in_cloud", True)),
         "triggerable": bool(trig),
         "actionable": bool(acts),
         "triggers": trig,
         "actions": acts,
         "unreported": unreported,
         "battery": bool(facts.get("battery")),
-        "note": ("这台设备不向中枢上报状态，只能用它的动作、不能当触发条件"
-                 if unreported else ""),
+        # 米家模式下被 TCA 剔掉的属性（给前端解释「为什么少了几个选项」）
+        "dropped_by_cloud": dropped,
+        "note": (
+            "这台设备不向中枢上报状态，只能用它的动作、不能当触发条件"
+            if unreported
+            else (
+                f"米家场景不支持这台设备的 {'、'.join(dropped)}，已从列表里隐藏"
+                if dropped
+                else ""
+            )
+        ),
     }
 
 
-def build_catalog(profile: dict[str, Any], include_other: bool = False) -> dict[str, Any]:
-    """把整个家庭的设备整理成「可触发」和「可执行」两个清单，给前端选。"""
+def build_catalog(
+    profile: dict[str, Any],
+    include_other: bool = False,
+    placement: str = "gateway_only",
+) -> dict[str, Any]:
+    """把整个家庭的设备整理成「可触发」和「可执行」两个清单，给前端选。
+
+    ⚠️ `placement` 决定能看见哪些设备，这是**用户明确要求**的行为：
+
+    - `gateway_only`：只列**中枢网关能探测到**的设备（`in_gateway`）。
+      本地极客版碰不到纯云端设备，列出来只会让用户选完发现部署不了。
+    - `mihome_only`：只列**米家云端能控制**的设备。
+      米家场景走云端，能用的动作是 `set_prop` / `tts` / `push`。
+      中枢变量、本地瞬时触发这些米家没有，对应的「特殊触发源」也不列。
+    - `auto`：两者并集（AI 自己决策时才需要看全量）。
+
+    以前这里**硬编码**只保留 `in_gateway`，导致「只用米家自动化」模式下
+    设备列表和中枢模式一模一样 —— 用户选不到纯云端设备。
+    """
+    want = str(placement or "gateway_only").strip()
+    if want == "auto":
+        want = "both"
+
     trig_devices: list[dict[str, Any]] = []
     act_devices: list[dict[str, Any]] = []
+
     for d in profile.get("devices") or []:
-        caps = device_capabilities(d)
-        if not caps["in_gateway"]:
-            continue  # 只在云端的设备，本地极客版碰不到
-        if caps["triggerable"]:
+        caps = device_capabilities(d, placement=want)
+        in_gw = bool(caps["in_gateway"])
+        in_cloud = bool(caps.get("in_cloud", True))   # 米家云端基本都能控，默认 True
+
+        if want == "gateway_only" and not in_gw:
+            continue      # 本地极客版碰不到
+        if want == "mihome_only" and not in_cloud:
+            continue
+
+        # 云端模式下没有「设备不上报状态所以不能当触发」这回事：
+        # 米家场景的触发是云端订阅，能上报就能触发。只有本地模式才需要这个限制。
+        can_trigger = bool(caps["triggerable"])
+        if want == "mihome_only" and caps.get("unreported"):
+            can_trigger = bool(caps["triggers"])
+
+        if can_trigger:
             trig_devices.append(caps)
         if caps["actionable"]:
             act_devices.append(caps)
 
-    # 特殊触发源：定时 / 变量 / 地理位置（不是设备）
-    virtual_triggers = [
-        {"kind": "schedule", "label": "定时（每天几点）"},
-        {"kind": "var_change", "label": "中枢变量发生变化"},
-        {"kind": "geofence", "label": "手机离开/回到家（云端）"},
-    ]
+    # 特殊触发源：不是设备，各模式的可用性不同。
+    virtual_triggers: list[dict[str, Any]] = []
+    if want in ("gateway_only", "both"):
+        virtual_triggers += [
+            {"kind": "schedule", "label": "定时（每天几点）"},
+            {"kind": "var_change", "label": "中枢变量发生变化"},
+        ]
+    if want in ("mihome_only", "both"):
+        virtual_triggers += [
+            {"kind": "schedule", "label": "定时（每天几点）"},
+            {"kind": "geofence", "label": "手机离开/回到家（云端）"},
+        ]
+    # 去重（schedule 两种模式都支持）
+    seen: set[str] = set()
+    uniq_vt: list[dict[str, Any]] = []
+    for v in virtual_triggers:
+        if v["kind"] in seen:
+            continue
+        seen.add(v["kind"])
+        uniq_vt.append(v)
+
     return {
+        "placement": want,
         "trigger_devices": trig_devices,
         "action_devices": act_devices,
-        "virtual_triggers": virtual_triggers,
+        "virtual_triggers": uniq_vt,
     }

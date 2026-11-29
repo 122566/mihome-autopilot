@@ -7,8 +7,21 @@ from typing import Any
 
 SPEC_SCHEMA_DOC = {
     "trigger_kinds": {
-        "device_prop": {"label": "设备属性变化", "fields": ["did", "siid", "piid", "operator", "value", "last_sec"]},
-        "device_event": {"label": "设备事件（如按键/移动）", "fields": ["did", "siid", "eiid"]},
+        "device_prop": {
+            "label": "设备属性变化",
+            # `key` 优先：直接抄米家的完整 key（`prop.2.1` / `event.2.1012`）。
+            # 给了 key 就不看 siid/piid，避免遥控器按键（event）被猜成属性。
+            "fields": ["did", "key", "siid", "piid", "operator", "value", "last_sec"],
+        },
+        # ⚠️ `key` 是首选字段：直接写米家的完整 key（`prop.2.1` / `event.2.1012`）。
+        # 只给 siid/piid 时编译器要自己猜是 prop 还是 event，遥控器会被猜错
+        # （按键是 event，猜成 prop.2.1 会编译失败）。
+        # 遥控器/无线开关的同一个 event key 上还有左右键之分，靠 `value.sub_props` 区分。
+        "device_event": {
+            "label": "设备事件（如按键/移动）",
+            "fields": ["did", "key", "siid", "eiid", "value"],
+            "note": "key 形如 event.2.1012；左右键用 value.sub_props.attr[].value 区分（0=左 1=右）",
+        },
         "schedule": {"label": "定时", "fields": ["time_hhmm", "weekdays"]},
         "var_change": {"label": "中枢变量变化", "fields": ["scope", "id", "name"]},
         "geofence": {"label": "手机围栏/场景触发（云端）", "fields": ["mode", "label"]},
@@ -109,9 +122,11 @@ def unsatisfiable_reasons(spec_obj: "AutomationSpec", home_profile: dict[str, An
             k = str(t.get("kind") or "")
             did = str(t.get("did") or "")
             d = dev_map.get(did)
-            if k == "schedule":
-                reasons.append("「每天定时」在米家云端也可以做，但精度不如中枢本地（可能晚几分钟）")
-            elif k == "var_change":
+            # ⚠️ 「定时」不在这里拦 —— 米家云端**能**做定时，只是精度差一点。
+            # 把它当硬错误会让「只用米家自动化 + 定时」这条最常见的组合
+            # 永远编译不过，用户被迫改回「让它自己选」，与需求相反。
+            # 精度提醒挪到 placement_caveats（见下方）。
+            if k == "var_change":
                 reasons.append("「中枢变量变化」只有中枢网关本地才有，米家云端读不到")
             elif d and d.get("in_gateway") and not d.get("in_cloud"):
                 reasons.append(f"「{d.get('name')}」只接在中枢本地、没接入米家云端，云端触发不到它")
@@ -134,6 +149,13 @@ def placement_caveats(spec_obj: "AutomationSpec", home_profile: dict[str, Any]) 
     dev_map = {str(d["did"]): d for d in (home_profile.get("devices") or [])}
     out: list[str] = []
     if want == "mihome_only":
+        # 定时：能做，但米家云端是按整分轮询的，不如中枢本地准。
+        # 这属于「你可能没想到」，不能当错误拦下来。
+        if any(str(t.get("kind") or "") == "schedule" for t in spec_obj.triggers):
+            out.append(
+                "定时走米家云端：可以正常工作，但触发可能晚几十秒到几分钟，"
+                "不像中枢本地那样准点。对时间敏感的场景（比如准点开窗帘）建议用中枢。"
+            )
         local_sensors = []
         for t in spec_obj.triggers:
             d = dev_map.get(str(t.get("did") or ""))
@@ -143,10 +165,9 @@ def placement_caveats(spec_obj: "AutomationSpec", home_profile: dict[str, Any]) 
             out.append(
                 "这些触发设备是接在中枢本地的（" + "、".join(local_sensors[:3]) + "），"
                 "走米家云端判断会比本地慢几秒到几十秒，而且米家云端对触发频率有限制。"
-                "想要更快更稳，建议用「智能推荐」让系统判断。"
             )
     if want == "gateway_only":
-        out.append("选「断网也能用」时，小爱播报/手机通知这类动作做不到（它们必须联网）。")
+        out.append("中枢本地跑时，小爱播报/手机通知这类动作做不到（它们必须联网）。")
     return out
 
 

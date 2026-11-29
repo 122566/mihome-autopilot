@@ -452,6 +452,149 @@ def glossary_for_ai(profile: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def mihome_caps_for_ai(
+    profile: dict[str, Any], *, user_text: str = "", max_devices: int = 6
+) -> str:
+    """把「米家侧真实可用的触发条件」压成给 AI 看的文本。
+
+    ⚠️ 为什么必须有这段：spec 只说「设备有什么属性」，不说「米家场景开放哪些」，
+    更不会告诉你同一个坐标上靠什么区分左右键。
+
+    踩过的坑：用户说「书房无线开关双开版右键单击」，
+    AI 手里只有 spec，于是猜「siid=3, eiid=1」或「siid=2, piid=2」——
+    两个都是错的。真实坐标是 `event.2.1012` + `attr=1`（单击右键），
+    这个信息只在 TCA 里，不注入 AI 就只能瞎猜。
+
+    ⚠️ **必须按用户这句话来筛设备，不能全量注入。**
+    家里 142 台设备能当触发源，全量注入是 16K 字符，会挤掉真正的上下文；
+    而按数组顺序截前 N 个，又会像设备清单那样把用户想要的挤出去。
+    所以：先看用户提到了哪台设备（名字里的关键词），只注入那几台的坐标。
+    一台都没匹配上时才退化成「列几个最常见的」。
+    """
+    try:
+        from . import mihome_scene_ids
+    except Exception:  # noqa: BLE001
+        return ""
+
+    try:
+        models = mihome_scene_ids._models()
+    except Exception:  # noqa: BLE001
+        return ""
+
+    devs = profile.get("devices") or []
+
+    def _triggerable(d: dict[str, Any]) -> bool:
+        m = str(d.get("model") or "")
+        return m in models and bool((models[m] or {}).get("launch"))
+
+    # 1) 按用户原话挑设备 —— 要**按匹配质量排序**，不能「谁先命中谁入选」。
+    #
+    # 反例（真踩过）：用户说「书房无线开关双开版右键单击」，
+    # 用「无线开关」这个核心词去比，家里 6 台无线开关**全都命中**，
+    # 结果书房那台被 max_devices 挤出去，注入的全是次卧/餐厅的 —— 等于没注入。
+    # 所以这里给每台打分：命中得越长、房间名也对得上，分越高。
+    picked: list[dict[str, Any]] = []
+    if user_text:
+        _ROOMS = ("书房", "客厅", "主卧", "次卧", "餐厅", "厨房", "主卫", "次卫",
+                  "阳台", "玄关", "卧室", "儿童房")
+
+        def _core(nm: str) -> str:
+            """去掉房间前缀、括号内容、品牌词，只留「这台是什么」。"""
+            s = nm
+            for room in _ROOMS:
+                s = s.replace(room, "")
+            s = re.sub(r"[（(][^）)]*[）)]", "", s)   # 去掉（双开）
+            for w in ("小米", "米家", "Aqara", "aqara", "智能", "领普", "PTX", "Yeelight"):
+                s = s.replace(w, "")
+            return s.strip(" -_·")
+
+        scored: list[tuple[int, int, dict[str, Any]]] = []
+        for idx, d in enumerate(devs):
+            if not _triggerable(d):
+                continue
+            nm = str(d.get("name") or "")
+            if not nm:
+                continue
+            score = 0
+            if nm in user_text:
+                score = 1000 + len(nm)          # 整名命中，最长者最优
+            else:
+                core = _core(nm)
+                if core and len(core) >= 3 and core in user_text:
+                    score = 500 + len(core)
+                elif len(core) >= 4 and core[:4] in user_text:
+                    score = 200
+            # 名字对不齐也要看「去掉括号/品牌词后是否命中」：
+            # 用户说「书房无线开关双开版」，设备叫「小米书房无线开关（双开）」——
+            # 整名比不到（多了「小米」和「（双开）」），但去干净后
+            # 「书房无线开关」是能比到的。
+            if score < 1000:
+                stripped = re.sub(r"[（(][^）)]*[）)]", "", nm)
+                for w in ("小米", "米家", "Aqara", "aqara", "智能", "领普", "PTX"):
+                    stripped = stripped.replace(w, "")
+                stripped = stripped.replace(" ", "").strip(" -_·")
+                # 用去空格的用户话比，避免被设备名里的空格卡住
+                if stripped and len(stripped) >= 3 and stripped in user_text.replace(" ", ""):
+                    score = max(score, 900 + len(stripped))
+            if score <= 0:
+                continue
+            # 房间名也对得上 → 加分（「书房无线开关」vs「次卧无线开关」）
+            for room in _ROOMS:
+                if room in nm and room in user_text:
+                    score += 50
+                    break
+            # 按键/开关类优先：它们是「触发源」，用户描述自动化时最先要的是这个。
+            # 灯/插座这类多半是**执行对象**，虽然 TCA 里也有 prop 触发，
+            # 但不该挤掉真正的触发源（实测书房灯会排到无线开关前面）。
+            if str(d.get("role") or "") in ("wall_switch", "remote", "bridge_switch"):
+                score += 400
+            scored.append((-score, idx, d))     # 负号 = 分数高的排前面
+
+        scored.sort(key=lambda t: (t[0], t[1]))
+        picked = [d for _, _, d in scored]
+
+    # 2) 没命中就退化成「开关/遥控器类」的前几台（用户编自动化最常拿来当触发源）
+    if not picked:
+        picked = [
+            d for d in devs
+            if _triggerable(d)
+            and str(d.get("role") or "") in ("wall_switch", "remote", "bridge_switch")
+        ][:max_devices]
+    picked = picked[:max_devices]
+
+    if not picked:
+        return ""
+
+    lines = ["## 米家侧真实可用的触发条件（TCA 实测，直接用这些坐标，不要猜）"]
+    for d in picked:
+        model = str(d.get("model") or "")
+        lines.append(f"\n### {d.get('name')}（{model}）")
+        seen: set[str] = set()
+        for it in (models[model] or {}).get("launch") or []:
+            key = mihome_scene_ids._norm_key(str(it.get("key") or ""), model)
+            label = str(it.get("name") or "")
+            if not label or label in seen:
+                continue
+            seen.add(label)
+            val = it.get("value")
+            # sub_props 型必须写出「靠什么区分」，否则 AI 以为同一坐标只有一个条件
+            hint = ""
+            if isinstance(val, dict):
+                attrs = (val.get("sub_props") or {}).get("attr") or []
+                if attrs:
+                    vals = ", ".join(str(a.get("value")) for a in attrs)
+                    hint = f"  ← value_json.sub_props.attr[].value={vals}"
+            lines.append(
+                f"- 「{label}」→ key={key} sc_id={it.get('sc_id')} "
+                f"value_type={it.get('value_type')}{hint}"
+            )
+    lines.append(
+        "\n同一个 key 出现多次（如 2.1012 的左右键）是**不同**条件，"
+        "靠 value_json 里的值区分，不要合并成一个。"
+    )
+    return "\n".join(lines)
+
+
 # ============================================================ 四、部署前检查
 def check_plan(plan: dict[str, Any], profile: dict[str, Any]) -> dict[str, Any]:
     """把设备实情套到一条待部署的自动化上，产出「这条会在哪里踩坑」。

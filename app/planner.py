@@ -9,7 +9,7 @@ from typing import Any
 
 from . import ai as ai_mod, bridge as bridge_mod, compiler, config, device_facts, home_profile as hp_mod, store, validator, xiaomi_cloud
 from .blueprint import SPEC_SCHEMA_DOC, AutomationSpec
-from .gateway import manager as gw_manager
+from .gateway import GatewayBusinessError, manager as gw_manager
 
 log = logging.getLogger("autopilot.planner")
 
@@ -37,7 +37,8 @@ _SYSTEM_PROMPT = """你是 MiHome AutoPilot 的智能家居自动化架构师。
     "reason": "一句话说明规划与变量决策理由",
     "trigger_logic": "any",
     "triggers": [
-      {{"kind": "device_prop", "did": "...", "siid": 2, "piid": 1, "operator": "=", "value": true, "last_sec": 0}}
+      {{"kind": "device_prop", "did": "...", "siid": 2, "piid": 1, "operator": "=", "value": true, "last_sec": 0}},
+      {{"kind": "device_prop", "did": "...", "key": "event.2.1012", "value": {{"sub_props": {{"attr": [{{"key": "prop.<model>.2.2", "value": 1, "value_type": 1}}], "express": 0}}}}}}
     ],
     "condition_logic": "all",
     "conditions": [],
@@ -49,6 +50,11 @@ _SYSTEM_PROMPT = """你是 MiHome AutoPilot 的智能家居自动化架构师。
 
 关键约束：
 - 只能使用下方家庭画像中真实存在的 `did`，绝不允许编造 `did`。
+- **触发条件优先用 `key`，不要用 `siid`/`piid` 去猜。**
+  下方「米家侧真实可用的触发条件」里已经给出每个条件真实的 `key`、`sc_id`、`value_type`，
+  直接照抄那一行即可。尤其是遥控器/无线开关的按键 ——
+  它们是 `event.x.yyyy`，不是 `prop`；同一个 key 上的左右键靠 `value.sub_props` 里的值区分。
+  用 siid/piid 猜（例如把「单击右键」写成 `siid=2, piid=1`）会编译失败。
 - 房间有多个传感器需要交叉验证（如防误关）时，请全部放入 `triggers` 并设 `trigger_logic="all"`；有多个灯具需要同时控制时，请全部放入 `actions`。
 - `last_sec` 与 `delay_sec` 单位均为**秒**。
 - 当下方提供了「中枢全局变量」且需求确实涉及全局模式/跨规则共享状态时，请自主决定是否加入 `conditions` (`kind="var"`) 或 `actions` (`kind="var_set"`)，并在 `reason` 中说明理由。
@@ -104,10 +110,17 @@ def _build_messages(
     # 「那台空调不上报」。没有这段，AI 只能凭 spec 猜，猜错就白跑一轮。
     dev_notes = device_facts.glossary_for_ai(profile)
     pitfalls = device_facts.pitfalls_for_ai(limit=5)
+    # 米家侧真实可用的触发坐标（含 sc_id / value 形态）。
+    # 不注入这段，AI 面对遥控器只会拿 spec 猜 siid/eiid，猜出来的坐标云端查不到。
+    mihome_caps = ""
+    if preferred_placement in ("mihome_only", "both", "auto", ""):
+        # 传 user_text：只注入用户这句话里提到的设备，避免 16K 全量把上下文挤爆
+        mihome_caps = device_facts.mihome_caps_for_ai(profile, user_text=user_text)
 
     user_content = (
         f"{hp_mod.compact_prompt_context(profile)}\n\n"
         f"{dev_notes}\n\n"
+        f"{mihome_caps}\n\n"
         f"{pitfalls}\n\n"
         f"{placement_hint}\n\n"
         f"中枢全局变量（供自主决策是否复用）：\n{vars_txt}\n\n"
@@ -236,6 +249,15 @@ async def deploy_plan(
                 reason="deploy_plan",
             )
             gw_gid = str(res_gw["gid"])
+            # 读回复核失败 = 网关收下了但节点数对不上，图可能只写了一半。
+            # 以前只取 ["gid"] 就把 ok 丢了 —— 部署「成功」返回给用户，
+            # 实际网关上是张残缺的图，运行时静默不工作，比直接失败更难查。
+            if not res_gw.get("ok", True):
+                raise ValueError(
+                    f"自动化已提交到网关，但读回校验没通过（期望 "
+                    f"{res_gw.get('node_count')} 个节点，实际数量不符）。"
+                    "为避免留下半张图，已回滚；请重试一次，若反复出现请告诉我。"
+                )
 
         if plan.get("mihome_scene"):
             sc = dict(plan["mihome_scene"])
@@ -244,6 +266,23 @@ async def deploy_plan(
             # 直接在事件循环里调会把整个服务（含网关保活心跳）冻结 25s 以上。
             res_mh = await asyncio.to_thread(xiaomi_cloud.scene_edit, home_id, sc, managed_id=mid)
             mihome_sid = str(res_mh["scene_id"])
+    except GatewayBusinessError as exc:
+        # 网关**接受连接但拒绝了这次请求**（参数不合法，如 -10002 Invalid node parameter）。
+        #
+        # 这种情况必须单独处理，不能走下面的通用补偿：
+        # ① 第一张图根本没建成功（网关拒收），`gw_gid` 是空的，没什么可删；
+        # ② 更关键的是**不要触发重连** —— 连接是好的，重连反而要新的 6 位登录码，
+        #    用户会看到「登录码错误或已过期」这种完全误导的提示。
+        #
+        # 实测踩过：一次参数非法把整个网关连接搞断，重连需要新码，
+        # 用户以为是登录码问题，真实原因是编译器生成了网关不接受的节点参数。
+        if bridge_id:
+            bridge_mod.release_bridge(bridge_id)
+        raise ValueError(
+            f"中枢网关拒绝了这个自动化（不是连接问题，是参数不合法）：{exc}。"
+            "这通常意味着某个设备的属性不支持这种写法，"
+            "请把设备名和想要的效果告诉我，我换个写法再试。"
+        ) from exc
     except Exception:
         # 原子性补偿：第二步失败时撤销第一步与桥接分配
         if gw_gid:
@@ -278,6 +317,13 @@ async def deploy_plan(
         "status": "active",
     }
     store.save_managed_automation(item)
+    # 部署即启用 = 用户「真的用了它」。这条信号必须记，否则学习闭环永远
+    # 看不到「这条规则被启用过」（见 toggle_managed 里的说明）。
+    if enable:
+        store.add_audit_log(
+            "user", "toggle_managed", "managed_automation", str(mid),
+            {"enable": True, "via": "deploy"},
+        )
     store.upsert_verification(mid, status="watching", trigger_count=0, error_count=0, reopen_count=0, summary="已部署，等待首轮日志验效")
     return {"ok": True, "item": item, "validation": val}
 
@@ -286,6 +332,11 @@ async def toggle_managed(managed_id: str, enable: bool) -> dict[str, Any]:
     item = store.get_managed_automation(managed_id)
     if not item or item["status"] == "deleted":
         raise ValueError(f"找不到托管自动化 {managed_id}")
+    if item.get("status") == "gone":
+        raise ValueError(
+            "这条自动化在米家 App 里已经被删掉了，云端没有这个场景，启停不了。\n"
+            "列表里点「清理记录」把本地残留清掉即可。"
+        )
     # 双边启停要一起成功或一起失败：先做网关侧，云端失败就把网关侧退回原状态。
     # 早期没有补偿，云端一抛错就留下「网关已停用、云端还在跑」的分裂状态。
     did_gateway = False
@@ -305,6 +356,16 @@ async def toggle_managed(managed_id: str, enable: bool) -> dict[str, Any]:
                 log.error("云端启停失败后网关侧回退也失败（%s），当前双边状态不一致", rb_exc)
         raise ValueError(f"云端启停失败，已回退网关侧：{exc}") from exc
     store.update_managed_status(managed_id, enabled=enable)
+    # ⚠️ 必须写这条审计。
+    #
+    # `learning.scan_user_feedback` 靠 `action="toggle_managed"` 判断
+    # 「这条规则用户到底启用过没有」，它同时也是「用户是否真的在用它」的信号。
+    # 网页上的启停如果不写审计，学习闭环就只对 MCP 路径有效，
+    # 用户在页面上操作一万次也学不到东西 —— 功能看着在，实际是空的。
+    store.add_audit_log(
+        "user", "toggle_managed", "managed_automation", str(managed_id),
+        {"enable": bool(enable), "via": "web"},
+    )
     return {"ok": True, "id": managed_id, "enabled": enable}
 
 
@@ -454,8 +515,14 @@ async def rollback_managed(managed_id: str) -> dict[str, Any]:
             log.warning("回滚云端侧失败：%s", exc)
             failed.append({"target": "mihome_scene", "error": str(exc)})
 
-    if not restored and not failed:
+    if not restored and not failed and not diverged:
         # 新建后从未修改过：回滚等价于安全撤回。
+        #
+        # ⚠️ 必须同时排除 diverged。踩过的坑：网关侧因为「用户改过、为免覆盖」
+        # 被跳过时，`restored` 和 `failed` 都是空的 → 走进这里 →
+        # **把用户手工改过的自动化连根删掉**。跳过本意是「保护你的改动」，
+        # 结果变成了「连你改过的东西一起删」。
+        # 分歧时应该返回 diverged_skipped 让用户自己决定，而不是替他删。
         # ⚠️ 必须检查删除结果 —— 原来直接 `await delete_managed()` 丢弃返回值、
         # 无条件 return ok:True，前端照样弹「已回滚」，而删除可能整面失败。
         res = await delete_managed(managed_id)

@@ -30,14 +30,28 @@ def config_path() -> Path:
 
 
 DEFAULT_CONFIG: dict[str, Any] = {
+    # 中枢极客版的托管标记。网关图的名字可以带字母、方括号、空格。
     "managed_prefix": "[AP]",
+    # 米家云端场景的托管标记。**必须纯中文**，原因见下。
+    #
+    # 实测（2026-11-29）：米家云端建场景时对 sceneName 有字符限制，
+    # 传 `[AP] TEST 米家模式验证` 会被拒：
+    #   code=-8 invalid params
+    #   "scene name include space letter,sceneName=[AP] TEST ..."
+    # 也就是说**字母和空格都不允许**。
+    # 所以米家侧单独用一个纯中文前缀，不能用 managed_prefix。
+    "cloud_scene_prefix": "自动托管",
     "gateway": {
         "hub_did": "",
         "host": "",
         "port": 80,
         "home_id": "",
         "home_name": "",
+        # 扫码成功后是否自动接中枢（自动取 6 位码 → 连接 → 扫描）。
+        # 关掉的话用户得手动点「连接中枢网关」，但也能避开自动取码的云端请求。
         "auto_connect": True,
+        # 自动重连（TCP 被网关掐断后按指数退避重连）。
+        "auto_reconnect": True,
     },
     "ai": {
         "protocol": "openai",
@@ -67,6 +81,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "backup_keep_days": 90,
         "chat_keep_days": 30,
         "audit_keep_days": 90,
+    },
+    # 对外暴露 MCP 服务（给外部 AI 调用）。默认关闭 ——
+    # 它和主服务共用端口和访问口令，但会多出一组「能读能提议」的工具面。
+    "mcp": {
+        "enabled": False,
+        "path": "/mcp",
+        # 是否允许外部 AI 直接调用写操作。默认 False：
+        # 只能查询 + 生成待确认方案，真正落库仍需在本页面点确认。
+        "allow_write": False,
     },
 }
 
@@ -106,7 +129,7 @@ def load() -> dict[str, Any]:
 # 允许通过 API 修改的键。安全类开关不在其中 ——
 # `cloud.allow_unmanaged_write` 一旦被放开，云端「只动托管场景」的护栏就整体失效，
 # 所以它只能改配置文件，不能经由 HTTP 打开。
-_API_WRITABLE = {"managed_prefix", "ai", "gateway", "bridge", "evolution", "retention"}
+_API_WRITABLE = {"managed_prefix", "ai", "gateway", "bridge", "evolution", "retention", "mcp"}
 _API_FORBIDDEN = {"cloud"}   # 整段禁止经 API 写
 
 
@@ -130,6 +153,34 @@ def save(patch: dict[str, Any], *, from_api: bool = False) -> dict[str, Any]:
         model = str(ai_patch.get("model") or "").strip()
         if model and " " in model:
             raise ValueError(f"模型名称不能带空格：「{model}」")
+
+    # MCP 挂载路径：必须以 / 开头且不能带空白，否则 Starlette 路由匹配不到，
+    # 用户会看到「已开启但 404」，很难自己想到是这里写错了。
+    # 先规范化（补前导 /、去掉尾随 /）再判断合法性 —— 顺序反了的话，
+    # 用户填 `mcp` 这种「明显是同一个意思、只是漏了个斜杠」的值会被判非法，
+    # 而他其实只是少打一个字符。
+    mcp_patch = patch.get("mcp") if isinstance(patch, dict) else None
+    if isinstance(mcp_patch, dict) and "path" in mcp_patch:
+        p = str(mcp_patch.get("path") or "").strip()
+        if any(ch.isspace() for ch in p):
+            raise ValueError(
+                f"MCP 路径不能有空格，你填的是「{p}」。通常是 /mcp 这种形式。"
+            )
+        if not p.strip("/"):
+            raise ValueError("MCP 路径不能为空，通常是 /mcp 这种形式。")
+        p = "/" + p.strip("/")
+        if p in ("/api", "/static") or p.startswith("/api/") or p.startswith("/static/"):
+            raise ValueError(f"MCP 路径不能占用 /api 或 /static 下面的地址：「{p}」")
+        # ⚠️ 这些路径在鉴权中间件里是**无条件放行**的，MCP 挂上去就等于关掉鉴权。
+        # 实测确认：把 mcp.path 设成 /healthz 重启后，MCP 端点完全不需要口令，
+        # 外部任何人都能直接调工具（改全屋自动化）。
+        _RESERVED = {"/healthz", "/api/healthz", "/docs", "/redoc", "/openapi.json", "/"}
+        if p in _RESERVED:
+            raise ValueError(
+                f"MCP 路径不能用「{p}」—— 这个地址不需要口令，挂上去等于关掉鉴权。"
+                f"请换一个，比如 /mcp。"
+            )
+        mcp_patch["path"] = p
 
     with _LOCK:
         ensure_dirs()

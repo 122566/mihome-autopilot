@@ -200,6 +200,26 @@ input[type="text"], input[type="password"], input[type="number"], select, textar
 .pill.warn { color: var(--warn); border-color: var(--warn); }
 .pill.muted { color: var(--muted); }
 
+/* 只读输入框：一眼看出「这是给你复制的，不是给你改的」 */
+input[readonly] { color: var(--muted); background: var(--bg); cursor: text; }
+
+/* MCP 配置示例 / 更新说明这类要原样保留空白的文本块 */
+.code-block {
+  margin: 6px 0 0; padding: 12px 14px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--bg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-word;
+  max-height: 320px; overflow: auto; color: var(--fg);
+}
+
+/* MCP 工具清单：工具名用等宽字体，描述灰一点 */
+.mcp-tool { display: flex; flex-direction: column; gap: 2px; }
+.mcp-tool code { font-size: 12px; }
+
+details.mcp-doc { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }
+details.mcp-doc > summary { cursor: pointer; font-size: 13px; color: var(--primary); user-select: none; }
+details.mcp-doc[open] > summary { margin-bottom: 10px; }
+
 .table-wrap { overflow-x: auto; }
 table.data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 table.data-table th, table.data-table td {

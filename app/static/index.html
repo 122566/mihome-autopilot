@@ -251,9 +251,9 @@
                 <p><strong>有什么问题都可以直接问。</strong></p>
                 <p class="hint">AI 能查你家真实设备、自动化和运行日志，也会解释清楚他是怎么判断的。</p>
                 <div class="chip-row" style="justify-content:center;margin-top:14px">
-                  <button class="chip" onclick="chatQuick('我书房那条自动关灯没反应，帮我看看')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/></svg>自动化没反应</button>
+                  <button class="chip" onclick="chatQuick('我那条自动关灯没反应，帮我看看')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"/></svg>自动化没反应</button>
                   <button class="chip" onclick="chatQuick('现在家里哪些设备离线了？')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-offline"/></svg>哪些设备离线</button>
-                  <button class="chip" onclick="chatQuick('帮我建一条书房无人10分钟自动关灯的自动化')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sparkle"/></svg>帮我建自动化</button>
+                  <button class="chip" onclick="chatQuick('帮我建一条无人10分钟自动关灯的自动化')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sparkle"/></svg>帮我建自动化</button>
                   <button class="chip" onclick="chatQuick('这个家里现在一共有什么自动化？')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-list"/></svg>看看现有自动化</button>
                 </div>
               </div>
@@ -290,10 +290,16 @@
               <div class="studio-common">
                 <div class="form-row">
                   <label>运行方式</label>
+                  <!-- AI 模式：三选一（含「让它自己选」） -->
                   <div class="seg-group" id="placement-group">
                     <button class="seg active" data-val="auto">让它自己选（推荐）</button>
-                    <button class="seg" data-val="gateway_only">断网也要能用</button>
-                    <button class="seg" data-val="mihome_only">必须走米家云端</button>
+                    <button class="seg" data-val="gateway_only">只用中枢极客版</button>
+                    <button class="seg" data-val="mihome_only">只用米家自动化</button>
+                  </div>
+                  <!-- 可视化模式：只有两个选项，没有「让它自己选」 -->
+                  <div class="seg-group hidden" id="placement-group-builder">
+                    <button class="seg active" data-val="gateway_only">只用中枢极客版</button>
+                    <button class="seg" data-val="mihome_only">只用米家自动化</button>
                   </div>
                   <div class="hint" id="placement-hint" style="margin-top:6px">
                     系统会根据设备接在哪一侧，自动选最快最稳的方式。不懂就别改。
@@ -314,7 +320,7 @@
                 <div class="form-row">
                   <label>快捷示例（支持多传感器交叉验证、多设备联动、双边协同）</label>
                   <div class="chip-row">
-                    <button class="chip" onclick="fillPrompt('主卧两个传感器都无人保持5分钟后关闭主灯和台灯')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sparkle"/></svg>多传感器防误关多灯</button>
+                    <button class="chip" onclick="fillPrompt('两个传感器都无人保持5分钟后关闭主灯和台灯')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sparkle"/></svg>多传感器防误关多灯</button>
                     <button class="chip" onclick="fillPrompt('阳台门窗打开超过 2 分钟自动关闭客厅空调')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-devices"/></svg>开窗关空调</button>
                     <button class="chip" onclick="fillPrompt('离家时自动关闭全屋灯具和空调')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-devices"/></svg>离家双边同步</button>
                     <button class="chip" onclick="fillPrompt('大门打开超过 1 分钟未关，让小爱音箱语音提醒')"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chat"/></svg>异常小爱播报</button>
@@ -339,7 +345,7 @@
 
                 <div class="form-row">
                   <label>给这条自动化起个名字</label>
-                  <input id="b-name" type="text" placeholder="例如：书房有人自动开灯 / 离家关全屋灯" />
+                  <input id="b-name" type="text" placeholder="例如：有人自动开灯 / 离家关全屋灯" />
                 </div>
 
                 <div class="builder-sec">
@@ -396,6 +402,8 @@
               </div>
               <div id="preview-ready" class="hidden">
                 <div id="preview-body"></div>
+                <!-- 部署失败的常驻提示。toast 留不住长原因，这里留下直到重新生成方案 -->
+                <div id="deploy-fail" class="state-banner hidden"></div>
                 <div class="deploy-bar">
                   <label class="checkbox"><input type="checkbox" id="deploy-enable" checked /> 马上开始工作（推荐）</label>
                   <div class="hint" style="margin-top:4px">不勾的话只是先建好、不生效，之后要手动点「启用」。</div>
@@ -591,6 +599,82 @@
               <button id="btn-test-ai" class="btn">用当前表单测试连通性</button>
             </div>
             <p id="cfg-msg" class="hint"></p>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>MCP 服务（供外部 AI 调用）</h2>
+              <span id="mcp-state-badge" class="pill muted">未启用</span>
+            </div>
+            <p class="hint">
+              把「查设备 / 排错 / 生成自动化方案」这组能力以
+              <strong>MCP（Model Context Protocol）</strong> 协议暴露出去，
+              这样 Claude Desktop、Cursor、ChatGPT 之类支持 MCP 的客户端就能直接读你的家。
+              服务与主界面共用同一个端口和访问口令，<strong>不需要另外开端口</strong>。
+            </p>
+
+            <div class="grid-2">
+              <div>
+                <div class="form-row">
+                  <label class="checkbox">
+                    <input type="checkbox" id="mcp-enabled" />
+                    启用 MCP 服务
+                  </label>
+                  <p class="hint" style="margin-top:4px">
+                    关着的时候这个地址不响应，任何人都连不上。
+                  </p>
+                </div>
+                <div class="form-row">
+                  <label>挂载路径</label>
+                  <input id="mcp-path" type="text" placeholder="/mcp" />
+                  <p class="hint">改完需要重启服务才生效（路由表是启动时建的）。</p>
+                </div>
+                <div class="form-row">
+                  <label class="checkbox">
+                    <input type="checkbox" id="mcp-allow-write" />
+                    允许外部 AI 直接执行写操作
+                  </label>
+                  <p class="hint" style="margin-top:4px">
+                    <strong>默认关闭。</strong>关闭时外部 AI 只能查询和生成「待确认方案」，
+                    真正落库仍要你在本页面点确认按钮。开启后它可以直接建/改自动化，
+                    风险由你承担 —— 建议只在完全信任的客户端上开。
+                  </p>
+                </div>
+              </div>
+              <div>
+                <div class="form-row">
+                  <label>连接地址</label>
+                  <div class="inline-group">
+                    <input id="mcp-endpoint" type="text" readonly />
+                    <button id="btn-copy-endpoint" class="btn">复制</button>
+                  </div>
+                </div>
+                <div class="form-row">
+                  <label>鉴权</label>
+                  <p id="mcp-auth-hint" class="hint">—</p>
+                </div>
+                <div class="form-row">
+                  <label>已注册工具 <span id="mcp-tool-count" class="muted"></span></label>
+                  <div id="mcp-tool-list" class="chip-row"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="actions">
+              <button id="btn-save-mcp" class="btn primary">保存 MCP 设置</button>
+              <button id="btn-test-mcp" class="btn">自检（列出工具）</button>
+            </div>
+            <p id="mcp-msg" class="hint"></p>
+
+            <details class="mcp-doc">
+              <summary>客户端配置怎么写（点开看示例）</summary>
+              <p class="hint">Claude Desktop 的 <code>claude_desktop_config.json</code>：</p>
+              <pre id="mcp-config-sample" class="code-block"></pre>
+              <p class="hint">
+                口令就是 <code>AUTOPILOT_TOKEN</code>（docker-compose.yml / .env 里那个）。
+                没设口令时不用带 Authorization，但那样同网络内谁都能调，强烈建议设一个。
+              </p>
+            </details>
           </div>
 
           <div class="card">

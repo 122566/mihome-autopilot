@@ -2,8 +2,17 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+.pytest_tmp/
 data/
 !data/.gitkeep
 .env
 *.db
 *.log
+
+# 本机测试规范与设备白名单：含真实设备 did、房间结构、家人作息，属私人信息。
+# 注意 tests/live_guard.py 是**通用机制**（可以公开），
+# 真实数据只在这两个 .local 文件里。
+*.local.md
+*.local.json
+TESTING-RULES.local.md
+TESTING-RULES.local.json

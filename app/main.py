@@ -14,10 +14,12 @@ from typing import Any
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.routing import Route
 
 from . import (
     __version__,
     ai as ai_mod,
+    autopilot_link,
     capabilities,
     chat,
     chat_tools,
@@ -27,11 +29,15 @@ from . import (
     home_profile as hp_mod,
     inspector,
     learning,
+    mcp_server,
+    mihome_scene_ids,
+    pending as pending_mod,
     planner,
     store,
     xiaomi_cloud,
 )
 from .blueprint import SPEC_SCHEMA_DOC
+from .central_link import LinkError
 from .gateway import manager as gw_manager
 
 logging.basicConfig(
@@ -39,6 +45,34 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s | %(message)s",
 )
 log = logging.getLogger("autopilot.main")
+
+
+def _strict_bool(v: Any, *, default: bool = False) -> bool:
+    """严格解析布尔值。
+
+    为什么不能用 `bool(v)`：`bool("false")` 是 **True**。
+    前端/外部 AI 传字符串 "false" 时，`bool()` 会把它当成「开」，
+    于是「关闭自动化」的请求实际执行成「打开」—— 这个错会直接作用在真实设备上。
+
+    规则：真布尔直接用；数字 0/1；字符串按白名单识别；
+    其它一律回退 default 并记一条日志（不静默猜测）。
+    """
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return bool(v)
+    if isinstance(v, str):
+        s = v.strip().lower()
+        if s in ("true", "1", "yes", "on", "y"):
+            return True
+        if s in ("false", "0", "no", "off", "n", ""):
+            return False
+        log.warning("无法识别的布尔值 %r，按默认 %s 处理", v, default)
+        return default
+    if v is None:
+        return default
+    log.warning("无法识别的布尔类型 %r，按默认 %s 处理", type(v).__name__, default)
+    return default
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -55,21 +89,29 @@ async def _retention_loop() -> None:
             cfg = config.load()
             ret = cfg.get("retention") or {}
             if bool(ret.get("auto_prune", True)):
-                store.prune_backups(
+                # ⚠️ 这些都是同步 SQLite 操作，prune_backups 里还有 VACUUM（整库重写）。
+                # 在事件循环里直接跑会把所有 HTTP 请求、WS 保活、聊天 SSE 一起冻住 ——
+                # 数据量大的时候能卡十几秒，用户会以为服务挂了。必须丢线程池。
+                await asyncio.to_thread(
+                    store.prune_backups,
                     keep_per_target=int(ret.get("backup_keep_per_target", 20)),
                     keep_days=int(ret.get("backup_keep_days", 90)),
                 )
-                store.clear_chat_history(keep_days=int(ret.get("chat_keep_days", 30)))
-                store.clear_audit_logs(keep_days=int(ret.get("audit_keep_days", 90)))
+                await asyncio.to_thread(
+                    store.clear_chat_history, keep_days=int(ret.get("chat_keep_days", 30))
+                )
+                await asyncio.to_thread(
+                    store.clear_audit_logs, keep_days=int(ret.get("audit_keep_days", 90))
+                )
                 # 从用户的实际操作里学（删了/停了哪些 AI 建的规则）
                 try:
-                    res = learning.scan_user_feedback()
+                    res = await asyncio.to_thread(learning.scan_user_feedback)
                     if res.get("learned"):
                         log.info("自动学到 %d 条新规则", len(res["learned"]))
                 except Exception as exc:  # noqa: BLE001
                     log.warning("学习扫描失败：%s", exc)
                 # 顺手把 WAL 收进主库（bind mount 上减少 I/O 错误概率）
-                ck = store.checkpoint()
+                ck = await asyncio.to_thread(store.checkpoint)
                 log.info("数据保留清理已完成（checkpoint: %s）", ck.get("result") or ck.get("error"))
         except asyncio.CancelledError:
             break
@@ -99,20 +141,64 @@ async def _evolution_loop() -> None:
             log.warning("Evolution loop tick error: %s", exc)
 
 
+# 启动后等多久再连网关。让 lifespan 先 yield（应用就绪），测试里置 0。
+_BOOT_CONNECT_DELAY = 1.0
+
+
+async def _boot_connect_gateway() -> None:
+    """进程启动后补一次网关连接。
+
+    为什么不能只靠 `gateway._schedule_reconnect()`：那个只在「连过再断」时触发。
+    服务重启后是「从未连过」，重连循环不会启动 → 页面永远显示「还没连上」。
+
+    不阻塞启动：连不上就安静退出，用户在界面上点「去连接」仍然可以手动连。
+    """
+    await asyncio.sleep(_BOOT_CONNECT_DELAY)   # 让 lifespan 先 yield，别挡住应用就绪
+    try:
+        if gw_manager().status().get("connected"):
+            return
+        if not xiaomi_cloud.logged_in():
+            log.info("启动自动连网关：米家未登录，跳过")
+            return
+        res = await autopilot_link.auto_connect(reason="boot")
+        if res.get("connected"):
+            log.info("启动自动连网关成功：%s", res.get("message"))
+        else:
+            log.info("启动自动连网关未成功（%s），用户可手动连接", res.get("message"))
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        # 连不上不是致命错误：应用照常可用，用户能手动连
+        log.warning("启动自动连网关异常：%s", exc)
+
+
+# MCP 桥接：每次 lifespan 重建，见 mcp_server.MCPBridge 的说明
+mcp_bridge = mcp_server.MCPBridge()
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     config.ensure_dirs()
     task = asyncio.create_task(_evolution_loop())
     retention_task = asyncio.create_task(_retention_loop())
+    # ⚠️ 启动后要主动连一次网关。
+    #
+    # 踩过的坑：`gateway._schedule_reconnect()` 只在「连过、然后断了」时触发。
+    # 服务重启后状态是「从未连过」，重连循环根本没启动 ——
+    # 页面就一直卡在「还没连上」，用户以为坏了，其实手动点一下就通（实测 0.8s）。
+    # 所以进程启动时主动补一次。
+    boot_gw_task = asyncio.create_task(_boot_connect_gateway())
+    # MCP 的会话管理器每份实例只能进一次 run()，而测试里 TestClient 会反复
+    # 跑 lifespan，所以每次启动都重建一份，旧的随上下文退出销毁。
+    mcp_bridge.build()
     try:
-        yield
+        async with mcp_bridge.manager.run():
+            yield
     finally:
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
-        retention_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await retention_task
+        for t in (task, retention_task, boot_gw_task):
+            t.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await t
         await chat.shutdown()
         await gw_manager().disconnect()
 
@@ -125,6 +211,23 @@ app = FastAPI(title="MiHome AutoPilot", version=__version__, lifespan=lifespan)
 # 一旦用 docker 映射到局域网，家里任何人（或连上你家 WiFi 的人）都能改你的自动化。
 # 设了 AUTOPILOT_TOKEN 就要求所有请求带口令：?k=xxx 或 Authorization: Bearer xxx。
 _ACCESS_TOKEN = os.environ.get("AUTOPILOT_TOKEN", "").strip()
+
+
+@app.middleware("http")
+async def _security_headers(request: Request, call_next):
+    """基础安全响应头。
+
+    单独一个中间件而不是塞进鉴权里：鉴权可能被关掉（没设口令），
+    但安全头任何时候都该有。
+    """
+    resp = await call_next(request)
+    # 防 MIME 嗅探：浏览器不许把 .txt 当 .js 执行
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    # 防被别的站点 iframe 套住（点击劫持：骗你点「删除」其实是别人的按钮）
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    # 别把带口令的 URL 通过 Referer 泄给外部站点
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    return resp
 
 
 @app.middleware("http")
@@ -145,6 +248,19 @@ async def _auth_guard(request: Request, call_next):
 
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+# MCP 挂载点。**必须在访问口令中间件之内**，否则外部客户端能绕过鉴权直接调工具。
+# 中间件包住整个 router，所以这里注册的路由同样受保护。
+#
+# 为什么用 Route 而不是 Mount：Mount("/mcp") 收到正好 /mcp 的请求时会 307 到 /mcp/，
+# 而 MCP 客户端（官方 SDK 也是）对重定向的处理不统一，有的直接报错。
+# Route 是精确匹配，两种写法各注册一条，谁来都直接命中，不发重定向。
+#
+# 路径在进程启动时定下来（Starlette 路由表是启动期构建的），
+# 所以设置页改路径后需要重启服务才生效 —— `/api/mcp/status` 会把这件事说清楚。
+_MCP_MOUNT_PATH = str((config.load().get("mcp") or {}).get("path") or "/mcp")
+for _p in {_MCP_MOUNT_PATH, _MCP_MOUNT_PATH + "/"}:
+    app.router.routes.append(Route(_p, endpoint=mcp_bridge, include_in_schema=False))
 
 
 def _asset_version() -> str:
@@ -178,6 +294,47 @@ def healthz():
     return {"ok": True, "version": __version__, "gateway": gw_manager().status()["state"]}
 
 
+# ---------------------------------------------------------------- MCP 服务状态
+@app.get("/api/mcp/status")
+def mcp_status():
+    """给设置页用的 MCP 状态。
+
+    `restart_required` 的意思是：配置里的路径和当前进程实际挂载的路径不一致，
+    改了要重启服务才生效（Starlette 路由表是启动期建的）。
+    """
+    st = mcp_server.public_status()
+    st["mount_path"] = _MCP_MOUNT_PATH
+    st["restart_required"] = bool(st["path"] != _MCP_MOUNT_PATH)
+    st["has_access_token"] = bool(_ACCESS_TOKEN)
+    # 把完整地址拼好给用户直接复制，省得自己拼 Host/端口
+    st["endpoint"] = _MCP_MOUNT_PATH
+    st["auth_hint"] = (
+        "请求头带 Authorization: Bearer <你的访问口令>"
+        if _ACCESS_TOKEN
+        else "⚠️ 当前没设访问口令（AUTOPILOT_TOKEN），同网络内任何人都能调用这些工具"
+    )
+    return st
+
+
+@app.post("/api/mcp/test")
+async def mcp_test():
+    """自检：本进程里 MCP 工具是否真的注册上了、能不能列出来。
+
+    为什么需要这个：用户打开开关后最怕的是「显示已开启，但外部客户端连上一看没工具」。
+    这里直接跑一遍 list_tools，把工具名和数量返回给前端，一眼就能确认。
+    """
+    try:
+        tools = await mcp_server.list_tools()
+    except Exception as exc:  # noqa: BLE001
+        log.exception("MCP 自检失败")
+        raise HTTPException(500, f"MCP 自检失败：{type(exc).__name__}: {exc}") from exc
+    return {
+        "ok": True,
+        "tool_count": len(tools),
+        "tools": [{"name": t.name, "description": (t.description or "")[:120]} for t in tools],
+    }
+
+
 # ---------------------------------------------------------------- 米家登录与网关连接
 @app.get("/api/xiaomi/status")
 def xiaomi_status():
@@ -198,14 +355,30 @@ def xiaomi_qr():
 
 
 @app.post("/api/xiaomi/qr/wait")
-def xiaomi_qr_wait(payload: dict = Body(...)):
+async def xiaomi_qr_wait(payload: dict = Body(...)):
+    """等扫码完成，成功后**顺带自动接管中枢网关**。
+
+    为什么把接管放在这里而不是让前端再发一个请求：
+    扫码成功那一刻是用户注意力最集中的时候，此时如果还要他去找按钮、
+    填 IP、等握手，体验就是「登录成功了但什么都用不了」。
+    这里在同一次响应里把能自动做的都做完，前端只需要展示结果。
+
+    注意：`qr_wait` 是同步 httpx（最长 120s 阻塞），必须丢线程池，
+    否则整个事件循环（含网关保活心跳）会被冻住。
+    """
     lp = str(payload.get("lp") or "").strip()
     if not lp:
         raise HTTPException(400, "缺少 lp 参数")
     try:
-        return xiaomi_cloud.qr_wait(lp, timeout=float(payload.get("timeout") or 120))
+        res = await asyncio.to_thread(
+            xiaomi_cloud.qr_wait, lp, timeout=float(payload.get("timeout") or 120)
+        )
     except xiaomi_cloud.CloudError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+    # 登录成功 → 尝试自动接中枢。失败**不影响登录结果**（登录本身已经成功了）。
+    link = await autopilot_link.auto_connect(reason="qr_login")
+    return {**res, "auto_link": link}
 
 
 @app.post("/api/xiaomi/logout")
@@ -228,6 +401,35 @@ def xiaomi_hubs():
         return {"items": xiaomi_cloud.find_hubs()}
     except xiaomi_cloud.CloudError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+# ---------------------------------------------------------------- 中枢自动接管
+@app.get("/api/gateway/auto-status")
+def gateway_auto_status():
+    """自动接管的状态：正在跑吗、失败几次、节流还剩多久。
+
+    前端用它显示「正在自动连接…」而不是一个转不完的圈；
+    节流剩余时间也告诉用户「为什么现在不重试」。
+    """
+    return {
+        "gateway": gw_manager().status(),
+        "auto": autopilot_link.status(),
+        "auto_connect_enabled": bool(
+            (config.load().get("gateway") or {}).get("auto_connect", True)
+        ),
+    }
+
+
+@app.post("/api/gateway/auto-connect")
+async def gateway_auto_connect(payload: dict = Body(default={})):
+    """手动触发一次自动接管。
+
+    `force=true` 表示「用户明确点了按钮」—— 允许打破取码节流窗口，
+    因为用户意图优先于自动节流。默认 false，走正常节流。
+    """
+    return await autopilot_link.auto_connect(
+        reason="manual", force=bool(payload.get("force"))
+    )
 
 
 @app.post("/api/gateway/connect")
@@ -381,7 +583,15 @@ def plan_compile(payload: dict = Body(...)):
     # 否则 AttributeError / KeyError 会被伪装成用户填错，永远查不出来。
     try:
         return planner.compile_and_validate(payload, profile)
-    except (compiler.CompileError, ValueError, KeyError) as exc:
+    except (
+        compiler.CompileError,
+        # 米家模式下选的设备/属性在账号里还没有 sc_id/sa_id。
+        # 这是**用户可解决**的问题（去 App 建一条或点刷新重学），
+        # 不是程序 bug，所以报 400 并把「怎么补」讲清楚，别留成 500。
+        mihome_scene_ids.SceneIdUnknown,
+        ValueError,
+        KeyError,
+    ) as exc:
         raise HTTPException(400, str(exc)) from exc
 
 
@@ -393,23 +603,79 @@ async def plan_deploy(payload: dict = Body(...)):
     profile = store.get_home_profile()
     if not profile:
         raise HTTPException(400, "缺少家庭画像")
-    enable = bool(payload.get("enable", False))
+    enable = _strict_bool(payload.get("enable"), default=False)
     try:
         return await planner.deploy_plan(plan, profile, enable=enable)
-    except (ValueError, compiler.CompileError, xiaomi_cloud.CloudError) as exc:
+    except (
+        ValueError,
+        compiler.CompileError,
+        xiaomi_cloud.CloudError,
+        mihome_scene_ids.SceneIdUnknown,
+    ) as exc:
+        # 参数类问题（含算子不合法、网关业务错误 -100xx）→ 400，把原话透给用户
         raise HTTPException(400, str(exc)) from exc
+    except LinkError as exc:
+        # 连接类问题：没连上 / 超时 / 连接断了 → 503，别报 400 让用户以为是自己填错
+        raise HTTPException(503, f"中枢网关连接异常：{exc}") from exc
 
 
 # ---------------------------------------------------------------- 托管自动化管理
 @app.get("/api/automations")
-def automations_list():
-    return {"items": store.list_managed_automations()}
+async def automations_list(verify: bool = True):
+    """托管自动化列表。
+
+    ⚠️ 必须跟米家云端对一次账。踩过的坑：
+    用户在米家 App 里手动删掉某条自动化后，本地数据库仍然是 `status=active`，
+    列表页照样显示「已启用」——用户点进去还以为是好的，实际云端早没了。
+
+    本地数据库只知道「我建过」，不知道「现在还活着」。
+    所以列表时要回云端核一遍，把已经不存在的标出来（`gone=True`）。
+
+    `verify=false` 可跳过核对（离线、或只想快速拿列表时用）。
+    """
+    items = store.list_managed_automations()
+    if not verify:
+        return {"items": items}
+
+    profile = store.get_home_profile() or {}
+    home_id = str(profile.get("home_id") or "")
+    cloud_ok = False
+    alive: set[str] = set()
+    if home_id:
+        try:
+            scenes = await asyncio.to_thread(xiaomi_cloud.scene_list, home_id)
+            alive = {str(s.get("scene_id")) for s in scenes if s.get("scene_id")}
+            cloud_ok = True
+        except Exception as exc:  # noqa: BLE001
+            # 云端不可用时不谎报「已删除」——保持原状，只标记没核对上
+            log.warning("自动化列表：云端核对失败（%s），本次不判断存活性", exc)
+
+    for m in items:
+        sid = str(m.get("mihome_scene_id") or "")
+        if not cloud_ok:
+            m["verify_state"] = "unknown"
+            continue
+        if not sid:
+            # 中枢侧规则，云端没有对应场景，不适用这条判断
+            m["verify_state"] = "gateway" if m.get("gateway_gid") else "unknown"
+            continue
+        if sid in alive:
+            m["verify_state"] = "alive"
+        else:
+            # 云端没了 = 用户在米家删了（或改了）。本地记录要跟着失效，
+            # 否则它会一直显示「已启用」，而且还能被「停用/回滚」误操作。
+            m["verify_state"] = "gone"
+            m["gone"] = True
+            if m.get("status") == "active":
+                store.mark_managed_gone(m.get("id"))
+
+    return {"items": items, "cloud_verified": cloud_ok}
 
 
 @app.post("/api/automations/{managed_id}/toggle")
 async def automations_toggle(managed_id: str, payload: dict = Body(...)):
     try:
-        return await planner.toggle_managed(managed_id, bool(payload.get("enable", False)))
+        return await planner.toggle_managed(managed_id, _strict_bool(payload.get("enable"), default=False))
     except (ValueError, xiaomi_cloud.CloudError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -638,7 +904,15 @@ async def overview_automations():
 async def overview_gateway_detail(gid: str):
     if not gw_manager().status()["connected"]:
         raise HTTPException(400, "中枢网关未连接")
-    graph = await gw_manager().get_graph(gid)
+    try:
+        graph = await gw_manager().get_graph(gid)
+    except Exception as exc:  # noqa: BLE001
+        # 图不存在时网关返回业务错误 -10004（Load file ... error: 2）。
+        # 这不是连接问题，冒成 500 会让前端以为服务挂了；给个明确的 404 更好读。
+        msg = str(exc)
+        if "-10004" in msg or "Load file" in msg:
+            raise HTTPException(404, f"网关上没有这张自动化（gid={gid}）") from exc
+        raise HTTPException(400, msg) from exc
     glist = await gw_manager().get_graph_list()
     cfg_item = next((x for x in glist if str(x.get("id")) == str(gid)), None)
     profile = store.get_home_profile() or {}
@@ -842,57 +1116,42 @@ async def chat_pending_confirm(payload: dict = Body(...)):
         act = chat_tools.take_pending(token, claimed if isinstance(claimed, dict) else None)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    if not isinstance(act, dict):
-        raise HTTPException(400, "缺少待确认动作")
-    kind = str(act.get("kind") or "")
-
-    if kind == "deploy_plan":
-        plan = act.get("plan")
-        if not isinstance(plan, dict):
-            raise HTTPException(400, "方案数据不完整，请重新生成")
-        profile = store.get_home_profile()
-        if not profile:
-            raise HTTPException(400, "缺少家庭画像")
-        try:
-            res = await planner.deploy_plan(plan, profile, enable=bool(payload.get("enable", False)))
-        except (ValueError, compiler.CompileError, xiaomi_cloud.CloudError) as exc:
-            raise HTTPException(400, str(exc)) from exc
-        store.add_audit_log("chat", "deploy_plan", "managed", res.get("item", {}).get("id", ""), {"name": plan.get("name")})
-        chat_tools.invalidate_log_cache()
-        return {"ok": True, "result": res, "message": "已按方案创建（默认先停用，确认无误后再启用）"}
-
-    if kind == "toggle":
-        mid = str(act.get("managed_id") or "")
-        if not mid:
-            raise HTTPException(400, "缺少托管规则 id")
-        try:
-            res = await planner.toggle_managed(mid, bool(act.get("enable")))
-        except (ValueError, xiaomi_cloud.CloudError) as exc:
-            raise HTTPException(400, str(exc)) from exc
-        store.add_audit_log(
-            "chat", "toggle_managed", "managed", mid,
-            {"reason": act.get("reason", ""), "enable": bool(act.get("enable"))},
+    # 执行体与 MCP 的 confirm_action 共用一份，避免两边行为分叉
+    try:
+        return await pending_mod.execute(
+            act, enable=_strict_bool(payload.get("enable"), default=False), actor="chat"
         )
-        chat_tools.invalidate_log_cache()
-        return {"ok": True, "result": res, "message": "已" + ("启用" if act.get("enable") else "停用")}
-
-    raise HTTPException(400, f"不认识的待确认动作：{kind}")
+    except pending_mod.PendingError as exc:
+        raise HTTPException(400, str(exc)) from exc
 
 
 # ---------------------------------------------------------------- 可视化编排的能力目录
 @app.get("/api/builder/catalog")
-def builder_catalog():
+def builder_catalog(placement: str = "gateway_only"):
     """给「免 AI 可视化编排」用的设备能力清单。
 
     前端拿这个渲染「选设备 → 选动作」的可视化界面，
     不需要让用户看到 siid/piid（普通人看不懂，也填不对）。
+
+    `placement` 决定能看见哪些设备：
+    - `gateway_only`（默认）：只列中枢网关探测得到的
+    - `mihome_only`：只列米家云端能控的
+    - `auto`：并集
+
+    默认用 `gateway_only` 是因为可视化编排的默认运行方式就是它 ——
+    列出一堆选了却部署不了的设备，比不列更糟。
     """
+    want = str(placement or "gateway_only").strip()
+    if want not in ("gateway_only", "mihome_only", "auto"):
+        raise HTTPException(400, f"不支持的运行方式「{want}」，只能是 gateway_only / mihome_only / auto")
+
     profile = store.get_home_profile()
     if not profile:
         return {"ready": False, "message": "还没扫描设备，请先到「设备与网关」页扫描全屋设备。",
+                "placement": want,
                 "trigger_devices": [], "action_devices": [], "virtual_triggers": []}
     try:
-        cat = capabilities.build_catalog(profile)
+        cat = capabilities.build_catalog(profile, placement=want)
     except Exception as exc:  # noqa: BLE001
         log.exception("构建设备能力目录失败")
         raise HTTPException(500, f"构建设备目录失败：{exc}") from exc
@@ -995,6 +1254,37 @@ async def health_overview():
 
     proposals = [p for p in store.list_proposals("open")]
 
+    # ---- 没连上网关时，先别急着下结论 ----
+    #
+    # ⚠️ 踩过的坑：首页同时显示「还没连上」和「一切正常，所有自动化都在正常运转」。
+    # 因为这段逻辑只统计「有没有自动化在报错」，没连网关时一条数据都读不到，
+    # 于是 problems 为空 → 判成 ok。用户看到的是自相矛盾的两句话。
+    #
+    # 没连上就没有可检查的对象，**必须说「还查不了」，不能说「一切正常」**。
+    gw_state = gw_manager().status().get("state")
+    if gw_state != "connected":
+        has_scanned = bool(devs)
+        return {
+            "verdict": "还查不了" if has_scanned else "还没开始",
+            "detail": (
+                "还没连上中枢网关，读不到自动化的运行情况。先连上网关才能检查。"
+                if has_scanned
+                else "先扫码登录米家、连上中枢网关，然后扫描一次设备。"
+            ),
+            "level": "warn",
+            "gateway_state": gw_state,
+            "counts": {
+                "managed": len(managed),
+                "runtime_checked": 0,
+                "open_proposals": len(proposals),
+                "offline_devices": len(offline),
+            },
+            "runtime": [],
+            "offline": offline,
+            "facts": facts_out,
+            "proposals": proposals,
+        }
+
     # ---- 汇总结论（这一段是给用户看的第一句话）----
     problems: list[str] = []
     if proposals:
@@ -1029,6 +1319,7 @@ async def health_overview():
         "verdict": verdict,
         "detail": detail,
         "level": level,
+        "gateway_state": gw_state,
         "counts": {
             "managed": len(managed),
             "runtime_checked": len(runtime),

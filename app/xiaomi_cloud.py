@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import struct
 import threading
@@ -190,10 +191,36 @@ def qr_wait(lp: str, timeout: float = 300.0) -> dict[str, Any]:
     return {"userId": cred["userId"], "hasServiceToken": bool(cred.get("serviceToken"))}
 
 
+# 刷新凭证的互斥锁（见 refresh() 的说明）。
+# 必须定义在 refresh 之前，因为它在这个模块被 import 时就要存在。
+_REFRESH_LOCK = threading.Lock()
+# 凭证「足够新鲜」的判定窗口：这期间排队进来的刷新请求直接复用，不重复登录
+_REFRESH_FRESH_SECONDS = 60
+
+
 def refresh() -> dict[str, Any]:
-    cred = load_cred()
-    if not cred.get("passToken") or not cred.get("userId"):
-        raise CloudError("尚未登录米家账号，请先扫码登录")
+    """刷新 serviceToken。
+
+    ⚠️ 必须互斥。Token 过期那一瞬间，多个接口会同时拿到 401、同时调到这里：
+    - 并发登录容易被云端风控
+    - 更糟的是互相覆盖 `ssecurity`：A 用旧 ssecurity 加密的请求发出去了，
+      B 已经把新 ssecurity 写盘，A 的响应解不开 → 表现为随机「解密失败」
+
+    加锁 + 双重检查：排队进来的第二个请求发现凭证已经被别人刷新过，直接复用。
+    """
+    with _REFRESH_LOCK:
+        cred = load_cred()
+        if not cred.get("passToken") or not cred.get("userId"):
+            raise CloudError("尚未登录米家账号，请先扫码登录")
+        # 双重检查：可能在我排队等锁期间，别的线程已经刷新过了
+        _age = int(time.time()) - int(cred.get("updatedAt") or 0)
+        if cred.get("serviceToken") and _age < _REFRESH_FRESH_SECONDS:
+            return {"userId": cred["userId"], "refreshed": False, "reused": True}
+        return _refresh_locked(cred)
+
+
+def _refresh_locked(cred: dict[str, Any]) -> dict[str, Any]:
+    """真正执行刷新的部分（调用方必须已持有 _REFRESH_LOCK）。"""
     cookies = {"userId": str(cred["userId"]), "passToken": str(cred["passToken"])}
     try:
         r = httpx.get(
@@ -329,20 +356,50 @@ _PASSCODE_MIN_INTERVAL = 60.0
 _LAST_PASSCODE: dict[str, Any] = {"did": "", "code": "", "at": 0.0}
 
 
+def invalidate_passcode(did: str = "") -> None:
+    """标记「上次取的码已经废了」，让下一次 fetch_passcode 立刻取新码。
+
+    什么时候该调：网关在握手阶段明确拒绝了码（`PasscodeRejected`）。
+    那是唯一能确认「这个码确实没用了」的信号 —— 网络抖动、TCP 被掐、
+    超时都不能作为依据，因为那些情况下码还是好的，重取反而把好码顶掉。
+    """
+    global _PASSCODE_AT
+    with _PASSCODE_LOCK:
+        if did and _LAST_PASSCODE.get("did") not in ("", did):
+            return          # 不是同一个网关，别乱动
+        _PASSCODE_AT = 0.0
+        _LAST_PASSCODE.update({"code": "", "at": 0.0})
+    log.info("已作废缓存的 6 位登录码（网关拒绝过它），下次将重新获取")
+
+
 def fetch_passcode(did: str, *, force: bool = False) -> str:
     """取中枢网关的 6 位动态登录码。
 
     ⚠️ 限流是必要的：这个码是**一次性**的，频繁获取会让先前那个立刻失效
     （表现为刚拿到码就连不上），而且每次都要打一次云端接口。
+    云端对这个接口有风控，短时间内反复调可能被限。
 
     但**自动重连必须能强制取新码** —— 断线后旧码必然已失效，
     如果还被限流挡住，就会出现「退避越来越长、但永远连不上」的死循环
     （实测踩过：重连 5 次全被自己的限流拒掉）。
     所以 force=True 时跳过限流窗口，但仍然记录时间、仍然互斥。
+
+    返回的码只走调用栈，**绝不落盘、绝不进日志**（日志只记「取到了」）。
     """
     global _PASSCODE_AT
     if not did:
         raise CloudError("必须指定中枢网关 hub_did")
+    # ⚠️ 整个「检查 → 取码 → 记录」必须在同一把锁里完成。
+    #
+    # 原来只锁了「检查」和「记录」两段，`_api()` 落在锁外，而且 `_PASSCODE_AT`
+    # 在发请求**之前**就写好了。两个后果，都是实测能踩到的：
+    #
+    #   1. 并发取码会互相顶废 —— 这个码是**一次性**的，两个请求同时打到云端，
+    #      后拿到的那个把先拿到的顶掉，先那个立刻失效（表现为「刚拿到码就连不上」）。
+    #   2. 请求失败会造成 60 秒假限流 —— `_PASSCODE_AT` 已经写成 now 了，
+    #      接下来一分钟内所有请求都被自己的限流挡住，而且没有可复用的码。
+    #
+    # 正确做法：锁内做完网络请求，**只有真正拿到 6 位码之后**才更新时间戳。
     with _PASSCODE_LOCK:
         now = time.monotonic()
         if not force and _PASSCODE_AT and now - _PASSCODE_AT < _PASSCODE_MIN_INTERVAL:
@@ -357,13 +414,16 @@ def fetch_passcode(did: str, *, force: bool = False) -> str:
                 f"{int(_PASSCODE_MIN_INTERVAL - (now - _PASSCODE_AT))} 秒后再试。"
                 "频繁获取会让上一个码失效。"
             )
-        _PASSCODE_AT = now
-    d = _api(f"/app/home/rpc/{did}", {"method": "miIO.get_central_link_passcode", "params": {}})
-    code = str(((d.get("result") or {}).get("passcode")) or "")
-    if not (code.isdigit() and len(code) == 6):
-        raise CloudError(f"未获取到 6 位中枢登录码：{str(d)[:160]}")
-    with _PASSCODE_LOCK:
-        _LAST_PASSCODE.update({"did": did, "code": code, "at": time.monotonic()})
+        # 网络请求在锁内（会短暂阻塞其他取码请求，但这正是我们想要的互斥）
+        d = _api(f"/app/home/rpc/{did}", {"method": "miIO.get_central_link_passcode", "params": {}})
+        code = str(((d.get("result") or {}).get("passcode")) or "")
+        if not (code.isdigit() and len(code) == 6):
+            # 失败**不更新时间戳** —— 否则会造成 60 秒假限流
+            raise CloudError(f"未获取到 6 位中枢登录码：{str(d)[:160]}")
+        # 成功之后才记录：时间戳 + 可复用码
+        _PASSCODE_AT = time.monotonic()
+        _LAST_PASSCODE.update({"did": did, "code": code, "at": _PASSCODE_AT})
+    log.info("已获取新的 6 位登录码（网关 %s）", did)
     return code
 
 
@@ -417,21 +477,76 @@ def scene_category(scene: dict[str, Any]) -> str:
     return "manual"
 
 
-def scene_list(home_id: str) -> list[dict[str, Any]]:
+# ---------------------------------------------------------------- 场景列表缓存
+#
+# ⚠️ 为什么必须缓存：`GetSceneList` 一次要 ~0.4-1.0s（走米家云）。
+# 而页面每次刷新会同时命中 `/api/overview/automations` 和 `/api/automations`
+# 两个接口，各自拉一遍 → 一次刷新 1.4s+，网络差时更久。
+# 实测（2026-11-29）：/api/overview/automations 0.99s、/api/automations 0.42s。
+#
+# 场景列表是**低频变化**的数据（用户改自动化才会变），没必要每次刷新都回源。
+# 用短 TTL 缓存 + 写操作主动失效，既能快，又不会看到过期数据。
+_SCENE_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_SCENE_CACHE_LOCK = threading.Lock()
+_SCENE_CACHE_TTL = 20.0   # 秒。够覆盖一次页面刷新的多个请求，又不会太旧
+
+
+def invalidate_scene_cache() -> None:
+    """清掉场景缓存。任何会改变场景列表的操作之后都必须调它。"""
+    with _SCENE_CACHE_LOCK:
+        _SCENE_CACHE.clear()
+
+
+def scene_list(home_id: str, *, use_cache: bool = True) -> list[dict[str, Any]]:
     """拉取家庭里的全部「场景」。
 
     ⚠️ 注意：这个接口返回的**不只是自动化**，还包含碰碰贴、手动场景、定时。
     调用方必须用 scene_category() 区分，否则会把 NFC 贴纸当成自动化展示给用户。
+
+    带短 TTL 缓存（见上方说明）。写操作后由调用方 invalidate_scene_cache() 失效。
     """
     if not home_id:
         raise CloudError("查询米家场景必须提供 home_id")
-    d = _api(f"{SCENE_PATH}/GetSceneList", {"home_id": str(home_id)})
-    return ((d.get("result") or {}).get("scene_info_list")) or []
+    key = str(home_id)
+    if use_cache:
+        now = time.time()
+        with _SCENE_CACHE_LOCK:
+            hit = _SCENE_CACHE.get(key)
+        if hit and now - hit[0] < _SCENE_CACHE_TTL:
+            return hit[1]
+
+    d = _api(f"{SCENE_PATH}/GetSceneList", {"home_id": key})
+    items = ((d.get("result") or {}).get("scene_info_list")) or []
+    if use_cache:
+        with _SCENE_CACHE_LOCK:
+            _SCENE_CACHE[key] = (time.time(), items)
+    return items
 
 
 def scene_info(scene_id: str) -> dict[str, Any]:
     d = _api(f"{SCENE_PATH}/GetSceneInfo", {"scene_id": str(scene_id)})
     return d.get("result") or {}
+
+
+# 场景不存在时云端返回的错误特征。
+# 实测（2026-11-29）：
+#   CloudError: 云端返回错误 code=-8: get scene info fail, usId=...,
+#               resp=code:-600001 message:"[GetSceneAll] sceneDesc is nil"
+_MISSING_SCENE_MARKERS = (
+    "scenedesc is nil",
+    "scene not exist",
+    "scene不存在",
+    "get scene info fail",
+)
+
+
+def _is_scene_missing(exc: Exception) -> bool:
+    """这个异常是不是「场景本来就不存在」。
+
+    删除时要把这种情况当成成功：目标状态（它不在了）已经达成。
+    """
+    msg = str(exc).lower()
+    return any(m in msg for m in _MISSING_SCENE_MARKERS)
 
 
 # ---------------------------------------------------------------- 写接口与安全护栏
@@ -464,6 +579,26 @@ def _check_managed_scene(scene_id: str, existing: dict[str, Any], *, managed_pre
     )
 
 
+# 米家云端 sceneName 的字符集。
+#
+# 实测（2026-11-29，真机）：
+#   传 `[AP] TEST 米家模式验证` → code=-8 invalid params
+#   "scene name include space letter,sceneName=[AP] TEST 米家模式验证"
+# 结论：**字母和空格都不接受**。中文、数字是安全的。
+#
+# 这里不追求「猜出完整白名单」，只把已知会炸的字符去掉 ——
+# 保中文和数字，其余一律换成「·」。名字只用于展示和托管识别，
+# 精确还原没有意义，能建成功才重要。
+_SCENE_NAME_BAD = re.compile(r"[A-Za-z\s\[\]()（）\-_/\\|,.:;'\"!?@#$%^&*+=~`<>{}]+")
+
+
+def _safe_scene_name(name: str) -> str:
+    """把场景名清洗成米家云端能接受的形式（保中文和数字）。"""
+    cleaned = _SCENE_NAME_BAD.sub("·", str(name or ""))
+    cleaned = re.sub(r"·{2,}", "·", cleaned).strip("·")
+    return cleaned or "自动化"
+
+
 def scene_edit(
     home_id: str,
     scene_payload: dict[str, Any],
@@ -474,7 +609,12 @@ def scene_edit(
 ) -> dict[str, Any]:
     """创建或更新米家云端自动化场景（带托管前缀校验与改前备份）。"""
     cfg = config.load()
-    prefix = managed_prefix if managed_prefix is not None else str(cfg.get("managed_prefix") or "[AP]")
+    # ⚠️ 米家侧用**纯中文**前缀，不能用 managed_prefix（"[AP]"）。
+    # 实测：[AP] 里的字母和空格会被云端拒绝（code=-8）。
+    if managed_prefix is None:
+        prefix = str(cfg.get("cloud_scene_prefix") or "自动托管")
+    else:
+        prefix = managed_prefix
     allow_unmanaged = bool((cfg.get("cloud") or {}).get("allow_unmanaged_write")) if allow_unmanaged is None else allow_unmanaged
 
     payload = dict(scene_payload)
@@ -487,6 +627,11 @@ def scene_edit(
         raise CloudError("scene_edit 缺少场景名称 name")
     if prefix and not name.startswith(prefix) and not allow_unmanaged:
         payload["name"] = f"{prefix} {name}"
+    # ⚠️ 米家云端对 sceneName 的字符集限制比网关严得多。
+    # 实测报错：「scene name include space letter, sceneName=[AP] TEST ...」
+    # —— 字母和空格都会被拒（code=-8 invalid params）。
+    # 所以提交前统一清洗，否则用户看到的是纯英文技术栈报错。
+    payload["name"] = _safe_scene_name(str(payload.get("name") or ""))
 
     sid = str(payload.get("scene_id") or "").strip()
     if sid:
@@ -496,6 +641,7 @@ def scene_edit(
 
     _throttle_write()
     res = _api(f"{SCENE_PATH}/Edit", payload)
+    invalidate_scene_cache()   # 场景变了，列表缓存必须失效
     result = res.get("result") or {}
     new_sid = str(result.get("scene_id") or sid or "")
     store.add_audit_log("system", "mihome_scene_edit", "mihome_scene", new_sid, {"name": payload["name"]})
@@ -511,7 +657,11 @@ def scene_set_status(
     managed_id: str = "",
 ) -> dict[str, Any]:
     cfg = config.load()
-    prefix = managed_prefix if managed_prefix is not None else str(cfg.get("managed_prefix") or "[AP]")
+    # 同 scene_edit：米家侧必须用纯中文前缀
+    if managed_prefix is None:
+        prefix = str(cfg.get("cloud_scene_prefix") or "自动托管")
+    else:
+        prefix = managed_prefix
     allow_unmanaged = bool((cfg.get("cloud") or {}).get("allow_unmanaged_write")) if allow_unmanaged is None else allow_unmanaged
 
     old = scene_info(scene_id)
@@ -520,6 +670,7 @@ def scene_set_status(
 
     _throttle_write()
     res = _api(f"{SCENE_PATH}/SetSceneStatus", {"scene_id": str(scene_id), "enable": bool(enable)})
+    invalidate_scene_cache()   # enable 状态在列表里，缓存要跟着失效
     store.add_audit_log("system", "mihome_scene_toggle", "mihome_scene", str(scene_id), {"enable": bool(enable)})
     return {"scene_id": str(scene_id), "enable": bool(enable), "raw": res.get("result")}
 
@@ -532,15 +683,37 @@ def scene_delete(
     managed_id: str = "",
 ) -> dict[str, Any]:
     cfg = config.load()
-    prefix = managed_prefix if managed_prefix is not None else str(cfg.get("managed_prefix") or "[AP]")
+    # 同 scene_edit：米家侧必须用纯中文前缀
+    if managed_prefix is None:
+        prefix = str(cfg.get("cloud_scene_prefix") or "自动托管")
+    else:
+        prefix = managed_prefix
     allow_unmanaged = bool((cfg.get("cloud") or {}).get("allow_unmanaged_write")) if allow_unmanaged is None else allow_unmanaged
 
-    old = scene_info(scene_id)
+    # ⚠️ 先查一次（为了备份 + 校验前缀），但**查不到不能算失败**。
+    #
+    # 删一个已经不存在的场景时，云端报：
+    #   code=-8  [GetSceneAll] sceneDesc is nil
+    # 而删除接口只关心「删完之后它不在了」，本来就不在 = 目标已达成。
+    #
+    # 以前这里直接抛异常 → planner 把它当成「部分面没删成功」→ 标 need_cleanup
+    # → 用户再点删除 → 还是查不到 → 还是抛 → **这条记录永远删不掉**。
+    # （实测踩过：DB 里 ap_75293edaae 卡在 need_cleanup，云端其实早就删干净了。）
+    try:
+        old = scene_info(scene_id)
+    except Exception as exc:  # noqa: BLE001
+        if _is_scene_missing(exc):
+            store.add_audit_log("system", "mihome_scene_delete", "mihome_scene", str(scene_id),
+                                {"already_gone": True})
+            return {"scene_id": str(scene_id), "deleted": True, "already_gone": True}
+        raise
+
     _check_managed_scene(scene_id, old, managed_prefix=prefix, allow_unmanaged=allow_unmanaged)
     store.create_backup("mihome_scene", scene_id, old, managed_id=managed_id, reason="before_scene_delete")
 
     _throttle_write()
     res = _api(f"{SCENE_PATH}/Delete", {"scene_id": str(scene_id)})
+    invalidate_scene_cache()   # 删了就必须让列表重拉，否则还会显示它
     store.add_audit_log("system", "mihome_scene_delete", "mihome_scene", str(scene_id), {"name": old.get("name", "")})
     return {"scene_id": str(scene_id), "deleted": True, "raw": res.get("result")}
 
@@ -552,7 +725,10 @@ def scene_run(
     allow_unmanaged: bool | None = None,
 ) -> dict[str, Any]:
     cfg = config.load()
-    prefix = managed_prefix if managed_prefix is not None else str(cfg.get("managed_prefix") or "[AP]")
+    if managed_prefix is None:
+        prefix = str(cfg.get("cloud_scene_prefix") or "自动托管")
+    else:
+        prefix = managed_prefix
     allow_unmanaged = bool((cfg.get("cloud") or {}).get("allow_unmanaged_write")) if allow_unmanaged is None else allow_unmanaged
     old = scene_info(scene_id)
     _check_managed_scene(scene_id, old, managed_prefix=prefix, allow_unmanaged=allow_unmanaged)

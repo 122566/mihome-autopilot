@@ -130,9 +130,9 @@ def test_calibration_does_not_corrupt_profile(tmp_path, monkeypatch):
 
     store.save_home_profile("h", "我的家", {
         "home_id": "h", "home_name": "我的家", "room_count": 2, "device_count": 2,
-        "rooms": ["书房", "客厅"],
+        "rooms": ["测试房间", "客厅"],
         "devices": [
-            {"did": "d1", "name": "书房灯", "room": "书房", "online": True,
+            {"did": "d1", "name": "测试灯", "room": "测试房间", "online": True,
              "in_gateway": True, "in_cloud": True, "role": "light"},
             {"did": "d2", "name": "客厅灯", "room": "客厅", "online": True,
              "in_gateway": False, "in_cloud": True, "role": "light"},
@@ -148,9 +148,9 @@ def test_calibration_does_not_corrupt_profile(tmp_path, monkeypatch):
 
     after = store.get_home_profile()
     by_did = {d["did"]: d for d in after["devices"]}
-    assert by_did["d1"]["room"] == "书房", "校准不该把房间改成「未分配房间」"
+    assert by_did["d1"]["room"] == "测试房间", "校准不该把房间改成「未分配房间」"
     assert by_did["d2"]["online"] is True, "校准不该把仅云端设备改成离线"
-    assert after["rooms"] == ["书房", "客厅"], "房间列表不该塌掉"
+    assert after["rooms"] == ["测试房间", "客厅"], "房间列表不该塌掉"
     assert by_did["d1"]["role"] == "curtain", "校准本身要生效"
 
 
@@ -193,3 +193,55 @@ def test_learning_counts_disabled_after_being_enabled(tmp_path, monkeypatch):
     out = learning.scan_user_feedback()
     assert out["learned"], "曾启用后被关掉的应该学到东西"
     assert out["scanned_disabled"] == 1
+
+
+# ---------------------------------------------------------------- 清理强制检查
+def test_cleanup_script_exists_and_runs():
+    """必须有可执行的残留清理器 —— 「测完要清理」不能只靠自觉。"""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parent.parent / "scripts" / "cleanup_test_artifacts.py"
+    assert script.exists(), "缺少 scripts/cleanup_test_artifacts.py"
+
+    # 只检查模式：不传 --apply 绝不动数据
+    r = subprocess.run(
+        [sys.executable, str(script)],
+        capture_output=True, text=True, timeout=120,
+    )
+    out = r.stdout + r.stderr
+    # 要么干净（exit 0），要么报告有残留（exit 1）。不能崩。
+    assert r.returncode in (0, 1), f"清理器异常退出 {r.returncode}: {out[:500]}"
+    assert "Traceback" not in out, f"清理器抛异常: {out[:500]}"
+
+
+def test_cleanup_script_is_readonly_without_apply():
+    """不加 --apply 时绝不能有删除动作。"""
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parent.parent
+           / "scripts" / "cleanup_test_artifacts.py").read_text()
+    # 删除调用必须都在 do_clean 里，且 do_clean 只在 args.apply 时被调用
+    assert "async def do_clean" in src
+    assert "if args.apply and found:" in src
+
+
+def test_cleanup_handles_db_dirty_when_cloud_clean():
+    """云端干净但数据库有脏行时，--apply 必须仍然去清数据库。
+
+    踩过的坑：清理脚本原来写的是 `if args.apply and found:`，
+    `found` 只是云端残留。云端干净、数据库躺着记录时，--apply 什么也不做，
+    最后还无条件打印「✅ 全部干净」—— 脚本说干净，DB 里全是脏行。
+    """
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parent.parent
+           / "scripts" / "cleanup_test_artifacts.py").read_text()
+
+    # 必须把数据库脏不脏单独算出来
+    assert "db_dirty" in src, "清理脚本没有单独判断数据库是否脏"
+    # 触发清理的条件必须同时考虑云端和数据库
+    assert "if args.apply and (found or db_dirty):" in src
+    # 不能无条件报「全部干净」
+    assert "print(\"\\n✅ 全部干净\")\n    return 0" in src
