@@ -189,6 +189,55 @@ def parse_mihome_scene(scene: dict[str, Any], managed_prefix: str = "[AP]") -> d
     }
 
 
+def _scope_label(sc: str) -> str:
+    s = str(sc or "").strip()
+    if not s or s == "global":
+        return "全局"
+    if s.startswith("R") and s[1:].isdigit():
+        return "本条内部"
+    return s
+
+
+def _resolve_var_name(vid: str, sc: str, var_map: dict[str, dict[str, Any]]) -> str:
+    vinfo = var_map.get(f"{sc}::{vid}") or var_map.get(vid) or {}
+    return str(vinfo.get("name") or vid)
+
+
+def _fmt_elements(raw: Any, var_map: dict[str, dict[str, Any]]) -> str:
+    """把极客版 varSetString / varSetNumber 的 elements 表达式数组翻成小白可读文本。"""
+    if not isinstance(raw, list):
+        return _fmt_val(raw)
+    if not raw:
+        return "空"
+    if not any(isinstance(x, dict) and x.get("type") in ("const", "var") for x in raw):
+        return _fmt_val(raw)
+
+    parts: list[str] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            parts.append(_fmt_val(item))
+            continue
+        t = item.get("type")
+        if t == "const":
+            v = str(item.get("value") if item.get("value") is not None else "")
+            if len(raw) == 1:
+                return v if v != "" else "空"
+            if v.strip():
+                parts.append(f"「{v.strip()}」")
+        elif t == "var":
+            vid = str(item.get("id") or "")
+            sc = str(item.get("scope") or "global")
+            vn = _resolve_var_name(vid, sc, var_map)
+            parts.append(f"〔{vn}〕")
+        else:
+            parts.append(_fmt_val(item))
+    if not parts:
+        return "空"
+    if len(parts) > 8:
+        return " + ".join(parts[:6]) + f" + …（共 {len(parts)} 项拼接）"
+    return " + ".join(parts)
+
+
 def _describe_node(n: dict[str, Any], dev_map: dict[str, dict[str, Any]], var_map: dict[str, dict[str, Any]]) -> dict[str, Any]:
     nid = str(n.get("id") or "")
     ntype = str(n.get("type") or "")
@@ -205,28 +254,25 @@ def _describe_node(n: dict[str, Any], dev_map: dict[str, dict[str, Any]], var_ma
     if ntype in ("deviceInput", "deviceOutput", "deviceGet"):
         siid, piid, eiid, aiid = props.get("siid"), props.get("piid"), props.get("eiid"), props.get("aiid")
         if eiid is not None:
-            # 事件名优先级：① 参数里的虚拟事件名（网关虚拟事件/情景键，
-            # args=[{piid:1, operator:'=', v1:'关客厅灯'}] → 直接就是名字）
+            # 事件名优先级：① 参数里的虚拟事件名（兼容 arguments 与 args 两种字段名）
             # ② MIoT spec 的官方事件名 ③ 坐标兜底。
-            # 原来只看 ②，虚拟事件会显示成「事件 2.1008 (None)」。
             ev = ""
-            for a in (props.get("args") or []):
+            for a in (props.get("arguments") or props.get("args") or []):
                 if isinstance(a, dict) and isinstance(a.get("v1"), str) and a["v1"].strip():
                     ev = a["v1"].strip()
                     break
             if not ev:
                 ev = spec.event_name(urn, siid, eiid)
-            if ev:
+            if str(siid) == "4" and str(eiid) == "1" and ev:
+                summary = f"{dev_name} · 收到虚拟事件「{ev}」"
+            elif ev:
                 summary = f"{dev_name} · 收到「{ev}」"
             else:
                 summary = f"{dev_name} · 收到一个事件（该型号无官方名称）"
         elif aiid is not None:
-            # 动作：用 spec 里的动作中文名，而不是 siid.aiid 坐标。
-            act = _action_label(urn, siid, aiid)
-            # `ins` 是动作的入参。对网关的「上报虚拟事件」来说，
-            # ins=[{piid:1, value:'关闭客厅摄像机'}] 里的 value **就是事件名** ——
-            # 这才是用户真正关心的内容（到底发了什么事件）。
-            # 以前整段丢掉，用户只看到「Emit Virtual Event」，等于什么都没说。
+            # 动作：中枢虚拟事件 siid=4, aiid=1 直接译为「发出虚拟事件」
+            is_virtual_emit = str(siid) == "4" and str(aiid) == "1"
+            act = "发出虚拟事件" if is_virtual_emit else _action_label(urn, siid, aiid)
             detail = ""
             parts = []
             for i in (props.get("ins") or []):
@@ -235,9 +281,12 @@ def _describe_node(n: dict[str, Any], dev_map: dict[str, dict[str, Any]], var_ma
                 if i.get("value") not in (None, ""):
                     parts.append(str(i["value"]))
                 elif i.get("id"):
-                    parts.append("变量内容")
+                    ivid = str(i["id"])
+                    ivn = _resolve_var_name(ivid, str(i.get("scope") or "global"), var_map)
+                    parts.append(f"取自变量「{ivn}」" if ivn and ivn != ivid else "变量内容")
             if parts:
-                detail = "「" + "、".join(parts) + "」"
+                joined = "、".join(parts)
+                detail = f"（{joined}）" if any(p.startswith("取自变量") for p in parts) else f"「{joined}」"
             summary = f"{dev_name} · {act}{detail}"
         elif piid is not None:
             pn = _prop_label(urn, siid, piid)
@@ -300,15 +349,27 @@ def _describe_node(n: dict[str, Any], dev_map: dict[str, dict[str, Any]], var_ma
     elif ntype in ("varGet", "varChange", "varSetNumber", "varSetString"):
         vid = str(props.get("id") or "")
         sc = str(props.get("scope") or "global")
-        vinfo = var_map.get(f"{sc}::{vid}") or var_map.get(vid) or {}
-        vname = str(vinfo.get("name") or vid)
+        sc_cn = _scope_label(sc)
+        vname = _resolve_var_name(vid, sc, var_map)
         ref_vars.append(f"{sc}::{vname}")
+        op_raw = str(props.get("operator") or "").strip()
+        op_cn = _OP_CN.get(op_raw, op_raw)
+        v1 = props.get("v1")
         if ntype == "varGet":
-            summary = f"读取变量「{vname}」({sc})"
+            if op_raw and v1 is not None and v1 != "":
+                summary = f"确认{sc_cn}变量「{vname}」{op_cn} {_fmt_val(v1)}"
+            else:
+                summary = f"读取{sc_cn}变量「{vname}」"
         elif ntype == "varChange":
-            summary = f"变量「{vname}」({sc}) 变化"
+            if op_raw and v1 is not None and v1 != "":
+                verb = "变为" if op_raw == "=" else op_cn
+                summary = f"{sc_cn}变量「{vname}」{verb} {_fmt_val(v1)}"
+            else:
+                summary = f"{sc_cn}变量「{vname}」发生变化"
         else:
-            summary = f"设置变量「{vname}」({sc}) = {_fmt_val(props.get('elements') or props.get('value'))}"
+            raw_val = props.get("elements") if props.get("elements") is not None else props.get("value")
+            val_txt = _fmt_elements(raw_val, var_map)
+            summary = f"将{sc_cn}变量「{vname}」设为 {val_txt}"
 
     return {
         "id": nid,

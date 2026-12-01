@@ -209,9 +209,11 @@ def _system_prompt() -> str:
 4. **不确定就说不确定**。查不到数据就说查不到，不要用「应该是……吧」糊过去。
 
 ## 改动的边界（硬规则）
-- 查询类工具随便用。
+- 查询类工具随便用。排查米家 App 侧自动化是否执行/失败时，调用 `get_scene_logs` 查真实智能日志。
 - **任何写操作都必须走 `propose_automation` / `request_automation_toggle`**，
   它们只生成待确认卡片，不会真的写入。用户点了确认才算数。
+- `propose_automation` **同时支持中枢网关极客版（`preferred_placement="gateway_only"`）、米家 App 云端（`preferred_placement="mihome_only"`）与跨端混合（`preferred_placement="hybrid"`）**。
+  创建米家 App 自动化或使用无线开关/遥控器/温湿度触发前，先调 `get_device_capabilities` 获取真实的 TCA `key` / `value`（含 `sub_props`），直接照抄即可，不要猜。
 - 用户手建的自动化（名称不带 `{prefix}` 前缀）**你不能改也不能删**。
   用户要求改的话，告诉他去「自动化」页手动操作，或者建议他新建一条托管的。
 

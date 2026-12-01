@@ -15,6 +15,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root[data-theme="auto"] {
+    color-scheme: dark;
     --bg: #0b1120;
     --sidebar: #111827;
     --card: #162032;
@@ -33,6 +34,7 @@
 }
 
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --bg: #0b1120;
   --sidebar: #111827;
   --card: #162032;
@@ -49,6 +51,10 @@
 }
 
 * { box-sizing: border-box; }
+*::-webkit-scrollbar { width: 7px; height: 7px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 38%, transparent); border-radius: 99px; }
+*::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--muted) 62%, transparent); }
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", sans-serif;
@@ -322,6 +328,15 @@ pre.json-box {
 
 .chat-row { display: flex; gap: 10px; align-items: flex-start; }
 .chat-row.user { flex-direction: row-reverse; }
+.chat-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: min(760px, calc(100% - 44px));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.chat-row.user .chat-main { align-items: flex-end; }
 
 .chat-avatar {
   width: 30px; height: 30px; flex: 0 0 30px;
@@ -331,7 +346,7 @@ pre.json-box {
 }
 
 .chat-bubble {
-  max-width: min(760px, 82%);
+  max-width: 100%;
   padding: 12px 15px;
   border-radius: 14px;
   background: var(--card, #f7f8fa);
@@ -355,7 +370,7 @@ pre.json-box {
 }
 @keyframes ap-blink { 50% { opacity: 0; } }
 
-.chat-tools { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.chat-tools { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; width: 100%; max-width: 100%; }
 
 .chat-tool-chip {
   font-family: var(--font-mono, ui-monospace, monospace);
@@ -674,3 +689,38 @@ input:-webkit-autofill:focus {
   max-width: 200px; max-height: 160px; border-radius: 8px;
   border: 1px solid var(--border); display: block; cursor: zoom-in;
 }
+
+/* 智能日志双栏 */
+.sl-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.sl-seg { display: inline-flex; gap: 6px; }
+.sl-seg .btn.on { background: var(--primary); color: #fff; border-color: var(--primary); }
+.sl-search {
+  width: 240px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  outline: none;
+}
+.sl-search:focus { border-color: var(--primary); }
+.sl-search::placeholder { color: var(--muted); }
+.sl-tgl { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); cursor: pointer; user-select: none; }
+.sl-spacer { flex: 1; }
+.sl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 960px) { .sl-grid { grid-template-columns: 1fr; } }
+.sl-card { display: flex; flex-direction: column; min-height: 460px; }
+.sl-list { display: flex; flex-direction: column; gap: 4px; max-height: 68vh; overflow-y: auto; padding-right: 6px; }
+.sl-empty { padding: 36px 12px; text-align: center; color: var(--muted); font-size: 13px; }
+.sl-day { font-size: 12px; font-weight: 600; color: var(--muted); padding: 8px 4px 4px; border-bottom: 1px solid var(--border); margin-top: 6px; }
+.sl-item { display: grid; grid-template-columns: 64px 1fr auto; gap: 6px 10px; align-items: baseline; padding: 7px 8px; border-radius: 8px; font-size: 13px; border: 1px solid transparent; }
+.sl-item:hover { background: var(--bg); }
+.sl-item.bad { background: color-mix(in srgb, var(--danger) 8%, transparent); border-color: color-mix(in srgb, var(--danger) 24%, transparent); }
+.sl-tm { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
+.sl-nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sl-x { margin-left: 6px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.sl-st { font-size: 12px; font-weight: 600; color: var(--ok, #16a34a); }
+.sl-item.bad .sl-st { color: var(--danger); }
+.sl-meta { grid-column: 2 / -1; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sl-chip { font-size: 11px; padding: 1px 6px; border-radius: 99px; background: color-mix(in srgb, var(--danger) 15%, transparent); color: var(--danger); font-family: ui-monospace, monospace; }

@@ -261,6 +261,10 @@ class AIClient:
                     "换了 API 地址就必须重新填一次 Key（不会把已保存的 Key 发到新地址）。"
                     "请把 Key 填上再试。"
                 )
+            from urllib.parse import urlparse
+            host = (urlparse(self.base_url).hostname or "").lower()
+            if host in ("127.0.0.1", "localhost", "::1", "host.docker.internal"):
+                return ""
             raise AIError("尚未配置 AI API Key，请先填写或保存后再操作")
         return k
 
@@ -280,7 +284,8 @@ class AIClient:
                 )
             else:
                 url = f"{self.base_url}/models"
-                r = await client.get(url, headers={"Authorization": f"Bearer {key}"})
+                hdrs = {"Authorization": f"Bearer {key}"} if key else {}
+                r = await client.get(url, headers=hdrs)
         except httpx.HTTPError as exc:
             raise AIError(f"拉取模型列表失败：{exc}") from exc
 
@@ -353,9 +358,12 @@ class AIClient:
                     json=payload,
                 )
             else:
+                hdrs = {"Content-Type": "application/json"}
+                if key:
+                    hdrs["Authorization"] = f"Bearer {key}"
                 r = await client.post(
                     f"{self.base_url}/chat/completions",
-                    headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
+                    headers=hdrs,
                     json={"model": self.model, "messages": messages, "temperature": temperature},
                 )
         except httpx.HTTPError as exc:

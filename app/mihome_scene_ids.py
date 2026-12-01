@@ -267,22 +267,91 @@ def _same_value(a: Any, b: Any) -> bool:
     return a == b
 
 
-def find_launch(model: str, key: str, value: Any) -> dict[str, Any] | None:
+def _match_range_launch(it: dict[str, Any], value: Any, operator: str) -> bool:
+    """匹配米家 TCA 数值范围型触发（value_type == 99，如温度高于/低于、光照高于/低于）。"""
+    if int(it.get("value_type") or 0) != 99:
+        return False
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    tca_val = it.get("value")
+    if not isinstance(tca_val, dict):
+        return False
+    lo = tca_val.get("min")
+    hi = tca_val.get("max")
+    if lo is not None and float(value) < float(lo):
+        return False
+    if hi is not None and float(value) > float(hi):
+        return False
+    op = (operator or "").strip()
+    tag = str((((it.get("attr_new") or {}).get("params") or {}).get("json_val_tag")) or "").lower()
+    name = str(it.get("name") or "")
+    if op in (">", ">="):
+        return tag == "max" or any(w in name for w in ("高于", "大于", "超过"))
+    if op in ("<", "<="):
+        return tag == "min" or any(w in name for w in ("低于", "小于", "不足"))
+    return True
+
+
+def build_range_value(it: dict[str, Any], value: Any, operator: str) -> dict[str, Any]:
+    """为 value_type == 99 的范围触发构造米家云端 value_json。"""
+    tca_val = it.get("value") if isinstance(it.get("value"), dict) else {}
+    params = ((it.get("attr_new") or {}).get("params")) or {}
+    lo = tca_val.get("min", params.get("min_val", 0))
+    hi = tca_val.get("max", params.get("max_val", 100))
+    op = (operator or "").strip()
+    tag = str(params.get("json_val_tag") or "").lower()
+    if op in (">", ">=") or (not op and tag == "max"):
+        return {"min": value, "max": hi}
+    if op in ("<", "<=") or (not op and tag == "min"):
+        return {"min": lo, "max": value}
+    return {"min": value, "max": value}
+
+
+def find_launch(model: str, key: str, value: Any, operator: str = "") -> dict[str, Any] | None:
     """在 TCA 表里找匹配的触发条件。
 
     Args:
         model: 设备型号
         key: `prop.<siid>.<piid>` 或 `event.<siid>.<eiid>`（不带 model）
         value: 触发值
+        operator: 比较运算符（用于匹配 value_type==99 的范围触发，如 > / <）
     """
     entry = _models().get(str(model)) or {}
     want = _norm_key(key, str(model))
+    range_candidates: list[dict[str, Any]] = []
     for it in entry.get("launch") or []:
         if _norm_key(str(it.get("key") or ""), str(model)) != want:
             continue
         if _same_value(it.get("value"), value):
             return it
-    return None
+        if _match_range_launch(it, value, operator):
+            range_candidates.append(it)
+    return range_candidates[0] if range_candidates else None
+
+
+def describe_model_tca(model: str) -> dict[str, Any]:
+    """返回某型号在米家云端 TCA 里支持的触发条件与动作摘要（给 AI 工具用）。"""
+    entry = _models().get(str(model)) or {}
+    launches = []
+    for it in (entry.get("launch") or [])[:25]:
+        launches.append({
+            "name": it.get("name") or "",
+            "key": it.get("key") or "",
+            "sc_id": it.get("sc_id") or "",
+            "value_type": it.get("value_type"),
+            "value": it.get("value"),
+            "json_val_tag": (((it.get("attr_new") or {}).get("params")) or {}).get("json_val_tag"),
+        })
+    actions = []
+    for it in (entry.get("action") or [])[:25]:
+        actions.append({
+            "name": it.get("name") or "",
+            "sa_id": it.get("sa_id") or "",
+            "command": it.get("command") or "",
+            "value": it.get("value"),
+            "protocol_type": it.get("protocol_type"),
+        })
+    return {"model": model, "triggers": launches, "actions": actions}
 
 
 def trigger_id(model: str, key: str, value: Any) -> int:

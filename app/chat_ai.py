@@ -89,8 +89,14 @@ class ChatAI:
         return f"{base}{path}" if base.endswith("/v1") else f"{base}/v1{path}"
 
     def require_key(self) -> None:
-        if not self.api_key:
-            raise ChatAIError("还没配置 AI API Key。请到「系统设置」里填好 Base URL、Key 和模型名后再来聊天。")
+        if self.api_key:
+            return
+        # 本地代理（如 localhost / 127.0.0.1 / host.docker.internal / Ollama）允许免 Key
+        from urllib.parse import urlparse
+        host = (urlparse(self.base_url).hostname or "").lower()
+        if host in ("127.0.0.1", "localhost", "::1", "host.docker.internal"):
+            return
+        raise ChatAIError("还没配置 AI API Key。请到「系统设置」里填好 Base URL、Key 和模型名后再来聊天。")
 
     # ---------------------------------------------------------------- 流式 + 工具
     async def stream_events(

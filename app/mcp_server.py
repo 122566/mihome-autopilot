@@ -171,8 +171,9 @@ def _register_tools(mcp: FastMCP) -> None:
     @mcp.tool(
         name="propose_automation",
         description=(
-            "把想要的自动化编译成方案并做完整静态校验（MIoT 属性是否可写、节点格式、暗坑）。"
-            "**只生成方案，不会写入网关。** 返回中文步骤预览 + 校验结果 + confirm_token，"
+            "把想要的自动化编译成方案并做完整静态校验（MIoT 属性、米家云端 TCA、节点格式、暗坑）。"
+            "支持 gateway_only / mihome_only / hybrid / auto。"
+            "**只生成方案，不会直接写入。** 返回中文步骤预览 + 校验结果 + confirm_token，"
             "用户需在网页上确认，或（若服务端允许写）调用 confirm_action 落库。"
         ),
     )
@@ -183,6 +184,7 @@ def _register_tools(mcp: FastMCP) -> None:
         conditions: list[dict[str, Any]] | None = None,
         trigger_logic: str = "any",
         condition_logic: str = "all",
+        preferred_placement: str = "auto",
     ) -> dict[str, Any]:
         return await chat_tools.run_tool(
             "propose_automation",
@@ -193,6 +195,7 @@ def _register_tools(mcp: FastMCP) -> None:
                 "conditions": conditions or [],
                 "trigger_logic": trigger_logic,
                 "condition_logic": condition_logic,
+                "preferred_placement": preferred_placement,
             },
         )
 

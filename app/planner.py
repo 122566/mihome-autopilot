@@ -118,7 +118,7 @@ def _build_messages(
         mihome_caps = device_facts.mihome_caps_for_ai(profile, user_text=user_text)
 
     user_content = (
-        f"{hp_mod.compact_prompt_context(profile)}\n\n"
+        f"{hp_mod.compact_prompt_context(profile, focus_text=user_text)}\n\n"
         f"{dev_notes}\n\n"
         f"{mihome_caps}\n\n"
         f"{pitfalls}\n\n"
@@ -285,9 +285,10 @@ async def deploy_plan(
         ) from exc
     except Exception:
         # 原子性补偿：第二步失败时撤销第一步与桥接分配
+        # 注意：此时尚未写托管台账，gw_gid 正是本轮刚创建的图，必须传 allow_unmanaged=True 否则会被安全护栏拦截留下孤儿图
         if gw_gid:
             try:
-                await gw.delete_graph(gw_gid, managed_id=mid)
+                await gw.delete_graph(gw_gid, managed_id=mid, allow_unmanaged=True)
             except Exception as rb_exc:
                 log.error("Rollback gateway graph %s failed: %s", gw_gid, rb_exc)
         if bridge_id:

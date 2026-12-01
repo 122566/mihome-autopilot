@@ -260,7 +260,12 @@ def find_device_candidates(profile: dict[str, Any], did_or_name: str) -> list[di
     return [d for d in devs if ref in str(d.get("name") or "") or str(d.get("did")) == ref]
 
 
-def compact_prompt_context(profile: dict[str, Any], *, max_devices: int = 80) -> str:
+def compact_prompt_context(
+    profile: dict[str, Any],
+    *,
+    max_devices: int = 80,
+    focus_text: str = "",
+) -> str:
     """将家庭画像压缩为低 token、高信噪比的结构化提示词上下文。
 
     ⚠️ 截断必须「按重要性」而不是「按数组顺序」，并且要**如实告诉 AI 截掉了多少**。
@@ -286,11 +291,36 @@ def compact_prompt_context(profile: dict[str, Any], *, max_devices: int = 80) ->
         "presence": 3, "motion": 3, "contact": 3, "illuminance": 3,
         "sensor": 4, "other": 5,
     }
+    # 若给了用户意图文本，把文本中明确提到的房间/设备排到最前面，防止被截断丢掉
+    focus = (focus_text or "").strip().lower()
+    matched_rooms: set[str] = set()
+    if focus:
+        for r in profile.get("rooms") or []:
+            rname = str(r.get("name") if isinstance(r, dict) else r or "").strip()
+            if rname and rname.lower() in focus:
+                matched_rooms.add(rname)
+        for d in devs:
+            rname = str(d.get("room_name") or "").strip()
+            if rname and rname.lower() in focus:
+                matched_rooms.add(rname)
+
+    def _focus_rank(d: dict[str, Any]) -> int:
+        if not focus:
+            return 2
+        dname = str(d.get("name") or "").strip().lower()
+        rname = str(d.get("room_name") or "").strip()
+        if dname and (dname in focus or any(tok in dname for tok in focus.split() if len(tok) >= 2)):
+            return 0
+        if rname and rname in matched_rooms:
+            return 1
+        return 2
+
     # 在线优先、双端可达优先，但**不能**因此把离线设备整批挤掉
     # （离线设备也可能是用户要配的触发源，只是暂时没通电）。
     ordered = sorted(
         enumerate(devs),
         key=lambda pair: (
+            _focus_rank(pair[1]),
             _PRIORITY.get(str(pair[1].get("role") or "other"), 5),
             0 if pair[1].get("online") else 1,
             pair[0],   # 同优先级保持原顺序，结果稳定可复现

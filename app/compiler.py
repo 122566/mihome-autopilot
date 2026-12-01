@@ -442,14 +442,26 @@ def _build_gateway_trigger(nb: _NodeBuilder, t: dict[str, Any], profile: dict[st
     }
     n = nb.add("deviceInput", props, cfg={"urn": dev.get("urn", "")})
     last_sec = int(t.get("last_sec") or 0)
+    if isinstance(val, bool):
+        cond_txt = _fmt_state(dev, siid, piid, val)
+    else:
+        prop_name = ""
+        try:
+            prop_name = spec.describe_property(str(dev.get("urn") or ""), siid, piid) or ""
+        except Exception:  # noqa: BLE001
+            prop_name = ""
+        if prop_name and not prop_name.startswith(f"{siid}."):
+            cond_txt = f"{prop_name} {op} {val}"
+        else:
+            cond_txt = f"{op} {val}"
     if last_sec > 0:
         ms = max(1, last_sec) * 1000
         unit, value = _ms_to_unit(ms)
         sl = nb.add("statusLast", {"timeout": ms}, cfg={"unit": unit, "value": value})
         nb.connect(n, sl, "output", "input")
-        desc_list.append(f"「{dev['name']}」{_fmt_state(dev, siid, piid, val)} 且持续 {last_sec} 秒")
+        desc_list.append(f"「{dev['name']}」{cond_txt} 且持续 {last_sec} 秒")
         return sl, "output"
-    desc_list.append(f"「{dev['name']}」{_fmt_state(dev, siid, piid, val)}")
+    desc_list.append(f"「{dev['name']}」{cond_txt}")
     return n, "output"
 
 
@@ -621,6 +633,7 @@ def _mihome_trigger(
     value_type: int = 1,
     sc_id: Any = 0,
     order: int = 1,
+    protocol_type: int = 2,
 ) -> dict[str, Any]:
     """按真实场景的字段模板生成一个米家设备触发节点。"""
     node = dict(_MIHOME_TRIGGER_DEFAULTS)
@@ -631,6 +644,7 @@ def _mihome_trigger(
         "value_json": value_json,
         "extra_json": extra_json,
         "value_type": value_type,
+        "protocol_type": int(protocol_type),
         "sc_id": sc_id,
     })
     return node
@@ -741,7 +755,7 @@ def _human_trigger(node: dict[str, Any], dev: dict[str, Any], raw_value: Any) ->
 
 
 def _mihome_trigger_by_key(
-    dev: dict[str, Any], key: str, value: Any, label: str
+    dev: dict[str, Any], key: str, value: Any, label: str, operator: str = ""
 ) -> dict[str, Any]:
     """按完整 key（`prop.2.1` / `event.2.1012`）生成米家触发节点。
 
@@ -750,7 +764,7 @@ def _mihome_trigger_by_key(
     """
     model = str(dev.get("model") or "")
 
-    hit = mihome_scene_ids.find_launch(model, key, value)
+    hit = mihome_scene_ids.find_launch(model, key, value, operator=operator)
     if hit is None:
         # 没精确命中时，再按「同 key 但值不同」找一次：遥控器左右键共用一个 key，
         # AI 可能只给了 key 没给对 sub_props，此时至少给出可用的选项提示。
@@ -759,15 +773,22 @@ def _mihome_trigger_by_key(
             f"这台设备可能不支持作为自动化触发源（只读执行设备，或该型号场景能力未开放）。"
         )
 
+    vtype = int(hit.get("value_type") or _trigger_value_type(value))
     tca_value = hit.get("value")
-    out_value = tca_value if isinstance(tca_value, dict) else value
+    if vtype == 99 and not isinstance(value, (dict, bool)):
+        out_value = mihome_scene_ids.build_range_value(hit, value, operator)
+        trig_name = f"{dev['name']} {hit.get('name') or ''}{value}".strip()
+    else:
+        out_value = tca_value if isinstance(tca_value, dict) else value
+        trig_name = f"{dev['name']} {hit.get('name') or _trigger_label(value, label)}"
 
     return _mihome_trigger(
         key=mihome_scene_ids._norm_key(key, model),
-        name=f"{dev['name']} {hit.get('name') or _trigger_label(value, label)}",
+        name=trig_name,
         value_json=out_value,
         extra_json=_device_extra(dev),
-        value_type=int(hit.get("value_type") or _trigger_value_type(value)),
+        value_type=vtype,
+        protocol_type=int(hit.get("protocol_type") or 2),
         sc_id=int(hit["sc_id"]),
     )
 
@@ -811,6 +832,7 @@ def _mihome_prop_trigger(dev: dict[str, Any], siid: int, piid: int, value: Any, 
         value_json=out_value,
         extra_json=_device_extra(dev),
         value_type=int(hit.get("value_type") or _trigger_value_type(value)),
+        protocol_type=int(hit.get("protocol_type") or 2),
         sc_id=sc_id,
     )
 
@@ -966,18 +988,74 @@ def _mihome_prop_action(dev: dict[str, Any], siid: int, piid: int, value: Any, l
 
 
 def _mihome_virtual_event_trigger(meta: dict[str, Any], label: str) -> dict[str, Any]:
-    return {
-        "name": f"中枢事件：{meta['event_name']} ({label})",
-        "key": f"event.xiaomi.gateway.{meta['siid']}.{meta['eiid']}",
-        "value_json": [{"piid": 1, "value": meta["event_name"]}],
-        "extra_json": {"did": str(meta["hub_did"]), "device_name": "小米中枢网关", "siid": meta["siid"], "eiid": meta["eiid"]},
-    }
+    """中枢网关虚拟事件作为米家云端场景触发器（按 xiaomi.gateway.hub1 真实 TCA 协议）。"""
+    hub_did = str(meta["hub_did"])
+    hub_model = str(meta.get("hub_model") or "xiaomi.gateway.hub1")
+    hub_name = str(meta.get("hub_name") or "Xiaomi 中枢网关")
+    siid = int(meta.get("siid") or 4)
+    eiid = int(meta.get("eiid") or 1)
+    ev_name = str(meta["event_name"])
+
+    # 优先从 TCA 动态查虚拟事件 sc_id，兜底使用 xiaomi.gateway.hub1 实测值 23762
+    sc_id = 23762
+    try:
+        tca = mihome_scene_ids.describe_model_tca(hub_model)
+        for it in tca.get("triggers") or []:
+            if f".{siid}.{eiid}" in str(it.get("key") or "") and it.get("sc_id"):
+                sc_id = int(it["sc_id"])
+                break
+    except Exception:  # noqa: BLE001
+        pass
+
+    return _mihome_trigger(
+        key=f"event.{siid}.{eiid}",
+        name=f"{hub_name} {ev_name}",
+        value_json={
+            "sub_props": {
+                "attr": [
+                    {
+                        "key": f"prop.{hub_model}.{siid}.1",
+                        "value": ev_name,
+                        "value_type": 5,
+                    }
+                ],
+                "express": 0,
+            }
+        },
+        extra_json={
+            "did": hub_did,
+            "device_name": hub_name,
+            "model": hub_model,
+        },
+        value_type=6,
+        sc_id=sc_id,
+    )
 
 
 def _mihome_virtual_event_action(meta: dict[str, Any], label: str) -> dict[str, Any]:
+    """米家云端场景动作触发中枢网关虚拟事件（按真实场景样本协议）。"""
+    hub_did = str(meta["hub_did"])
+    hub_model = str(meta.get("hub_model") or "xiaomi.gateway.hub1")
+    hub_name = str(meta.get("hub_name") or "Xiaomi 中枢网关")
+    siid = int(meta.get("siid") or 4)
+    aiid = int(meta.get("aiid") or 1)
+    ev_name = str(meta["event_name"])
     return _mihome_action(
-        f"触发中枢事件：{meta['event_name']} ({label})",
-        {"did": str(meta["hub_did"]), "device_name": "小米中枢网关", "command": f"action.{meta['siid']}.{meta['aiid']}", "siid": meta["siid"], "aiid": meta["aiid"], "value": [{"piid": 1, "value": meta["event_name"]}]},
+        ev_name,
+        {
+            "command": "action",
+            "did": hub_did,
+            "device_name": hub_name,
+            "model": hub_model,
+            "value": {
+                "aiid": aiid,
+                "did": hub_did,
+                "in": [{"did": hub_did, "piid": 1, "value": ev_name}],
+                "siid": siid,
+            },
+        },
+        protocol_type=2,
+        sa_id=32449,
     )
 
 
@@ -1018,8 +1096,11 @@ def _compile_mihome_actions(actions: list[dict[str, Any]], profile: dict[str, An
             siid = int(a.get("siid") or d_siid)
             piid = int(a.get("piid") or d_piid)
             val = a.get("value", True)
-            out.append(_mihome_prop_action(dev, siid, piid, val, _fmt_val(val)))
-            desc_list.append(f"{_fmt_val(val)}「{dev['name']}」")
+            val_txt = _fmt_val_dev(dev, siid, piid, val)
+            out.append(_mihome_prop_action(dev, siid, piid, val, val_txt))
+            desc_list.append(f"{val_txt}「{dev['name']}」")
+    for idx, act in enumerate(out, start=1):
+        act["order"] = idx
     return out
 
 
@@ -1177,7 +1258,7 @@ def compile_spec(
                     piid = int(t.get("piid") or d_piid)
                     prefix = "event" if _is_event_prop(dev, siid, piid) else "prop"
                     key = f"{prefix}.{siid}.{piid}"
-                node = _mihome_trigger_by_key(dev, key, val, _fmt_val(val))
+                node = _mihome_trigger_by_key(dev, key, val, _fmt_val(val), operator=str(t.get("operator") or ""))
                 mh_trigs.append(node)
                 # ⚠️ 用节点自己算出来的名字（「小米书房无线开关（双开） 单击右键」），
                 # 不要拿 value 去 format —— 遥控器按键的 value 是 sub_props 结构体，
@@ -1243,7 +1324,16 @@ def compile_spec(
                     trig_descs.append(f"云端：「{dev['name']}」")
             if bridge_binding["kind"] == "virtual_event":
                 mh_act = _mihome_virtual_event_action(meta, spec_obj.name)
-                gw_trig = nb.add("deviceInput", {"did": str(meta["hub_did"]), "siid": int(meta["siid"]), "eiid": int(meta["eiid"]), "args": [{"piid": 1, "operator": "=", "v1": meta["event_name"]}]})
+                gw_trig = nb.add(
+                    "deviceInput",
+                    {
+                        "did": str(meta["hub_did"]),
+                        "siid": int(meta["siid"]),
+                        "eiid": int(meta["eiid"]),
+                        "arguments": [{"dtype": "string", "piid": 1, "operator": "=", "v1": meta["event_name"]}],
+                    },
+                    cfg={"urn": str(meta.get("hub_urn") or "urn:miot-spec-v2:device:gateway:0000A019:xiaomi-hub1:3")},
+                )
             else:
                 bdev = _dev_or_err(profile, meta["did"], "米极桥")
                 mh_act = _mihome_prop_action(bdev, meta["siid"], meta["piid"], True, "桥接触发")
@@ -1302,7 +1392,16 @@ def compile_spec(
                 _build_gateway_action(nb, a, profile, exec_node, exec_port, unstable_dids, act_descs, var_refs)
 
             if bridge_binding["kind"] == "virtual_event":
-                emit = nb.add("deviceOutput", {"did": str(meta["hub_did"]), "siid": int(meta["siid"]), "aiid": int(meta["aiid"]), "value": [{"piid": 1, "value": meta["event_name"]}]})
+                emit = nb.add(
+                    "deviceOutput",
+                    {
+                        "did": str(meta["hub_did"]),
+                        "siid": int(meta["siid"]),
+                        "aiid": int(meta["aiid"]),
+                        "ins": [{"piid": 1, "value": meta["event_name"]}],
+                    },
+                    cfg={"urn": str(meta.get("hub_urn") or "urn:miot-spec-v2:device:gateway:0000A019:xiaomi-hub1:3")},
+                )
                 sc_trig = _mihome_virtual_event_trigger(meta, spec_obj.name)
             else:
                 bdev = _dev_or_err(profile, meta["did"], "米极桥")

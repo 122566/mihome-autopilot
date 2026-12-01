@@ -154,6 +154,24 @@ CREATE TABLE IF NOT EXISTS chat_jobs (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS scene_log (
+    key TEXT PRIMARY KEY,
+    ts REAL NOT NULL,
+    scene_id TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT '',
+    ok INTEGER NOT NULL DEFAULT 1,
+    fail_level INTEGER NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    targets TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '[]',
+    fetched_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_scene_log_ts ON scene_log(ts DESC);
+CREATE INDEX IF NOT EXISTS idx_scene_log_ok ON scene_log(ok, ts DESC);
 """
 
 

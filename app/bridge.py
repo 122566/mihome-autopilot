@@ -72,9 +72,13 @@ def allocate_bridge(
 
     # 2) 默认通用方案：中枢网关虚拟事件总线（零额外硬件成本）
     hubs = home_profile.get("hubs") or []
-    hub_did = str((hubs[0]["did"] if hubs else "") or (cfg.get("gateway") or {}).get("hub_did") or "")
+    hub0 = hubs[0] if hubs else {}
+    hub_did = str(hub0.get("did") or (cfg.get("gateway") or {}).get("hub_did") or "")
     if not hub_did:
         raise ValueError("双边同步需要中枢网关 DID，请先完成网关扫描或绑定中枢")
+    hub_model = str(hub0.get("model") or "xiaomi.gateway.hub1")
+    hub_name = str(hub0.get("name") or "Xiaomi 中枢网关")
+    hub_urn = str(hub0.get("urn") or "urn:miot-spec-v2:device:gateway:0000A019:xiaomi-hub1:3")
 
     base_slug = _slugify(name)
     event_name = f"ap:{base_slug}:{direction}"
@@ -91,6 +95,9 @@ def allocate_bridge(
         "managed_id": managed_id,
         "meta": {
             "hub_did": hub_did,
+            "hub_model": hub_model,
+            "hub_name": hub_name,
+            "hub_urn": hub_urn,
             "siid": 4,
             "aiid": 1,
             "eiid": 1,

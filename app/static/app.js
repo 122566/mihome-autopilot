@@ -25,6 +25,7 @@ const PAGE_META = {
   devices: ["设备与网关", "米家登录、中枢连接、家庭扫描与设备歧义校准"],
   variables: ["中枢变量", "查看中枢网关全局/局部变量值及自动化读写引用"],
   evolution: ["健康检查", "看看自动化跑得怎么样、哪些设备掉线、有什么需要你处理"],
+  logs: ["智能日志", "米家 App 云端执行日志与中枢网关本地日志同屏对照"],
   settings: ["系统设置", "AI 协议与模型拉取、托管前缀隔离、桥接策略与备份"],
 };
 
@@ -114,6 +115,7 @@ window.navTo = (page) => {
   if (page === "automations") loadOverview();
   if (page === "variables") loadVariables();
   if (page === "evolution") loadEvolution();
+  if (page === "logs") loadSceneLogs(false);
   if (page === "settings") {
     loadBackups();
     loadMcp();
@@ -1477,7 +1479,8 @@ async function loadConfig() {
   $("#cfg-prefix").value = c.managed_prefix || "[AP]";
   $("#cfg-prefer-virtual").checked = !!(c.bridge || {}).prefer_virtual_event;
   $("#cfg-allow-switch").checked = !!(c.bridge || {}).allow_bridge_switch;
-  $("#ai-key-warn").classList.toggle("hidden", !!aiCfg.has_api_key);
+  const isLocalAI = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\]|host\.docker\.internal)(:|\/|$)/i.test(String(aiCfg.base_url || ""));
+  $("#ai-key-warn").classList.toggle("hidden", !!aiCfg.has_api_key || isLocalAI);
 }
 
 $("#btn-save-cfg").addEventListener("click", async () => {
@@ -1751,13 +1754,16 @@ function chatRow(role) {
   const avatar = document.createElement("div");
   avatar.className = "chat-avatar";
   avatar.textContent = role === "user" ? "我" : "AI";
+  const main = document.createElement("div");
+  main.className = "chat-main";
   const bubble = document.createElement("div");
   bubble.className = "chat-bubble";
+  main.appendChild(bubble);
   row.appendChild(avatar);
-  row.appendChild(bubble);
+  row.appendChild(main);
   log.appendChild(row);
   chatScroll();
-  return { row, bubble };
+  return { row, main, bubble };
 }
 
 function chatAddPending(pending, bubble) {
@@ -1814,8 +1820,10 @@ function chatAddPending(pending, bubble) {
 function chatAddTool(data, container) {
   const chip = document.createElement("div");
   chip.className = `chat-tool-chip ${data.ok ? "" : "fail"}`;
-  const args = data.params && Object.keys(data.params).length ? JSON.stringify(data.params) : "";
-  chip.innerHTML = `${icon(data.ok ? "check" : "x")}${esc(data.method)}${args ? esc(" (" + args + ")") : ""}`.slice(0, 400);
+  const rawArgs = data.params && Object.keys(data.params).length ? JSON.stringify(data.params) : "";
+  const shortArgs = rawArgs.length > 64 ? rawArgs.slice(0, 64) + "…" : rawArgs;
+  chip.title = rawArgs ? `${data.method}(${rawArgs})` : data.method;
+  chip.innerHTML = `${icon(data.ok ? "check" : "x")}${esc(data.method)}${shortArgs ? esc(" · " + shortArgs) : ""}`;
   const det = document.createElement("div");
   det.className = "chat-tool-detail hidden";
   det.textContent = data.ok
@@ -1958,12 +1966,12 @@ async function chatSend(text) {
   chatImages = [];
   renderAttachPreview();
 
-  const { row, bubble } = chatRow("assistant");
+  const { row, main, bubble } = chatRow("assistant");
   bubble.classList.add("typing");
   bubble.textContent = "…";
   const toolBox = document.createElement("div");
   toolBox.className = "chat-tools";
-  row.appendChild(toolBox);
+  main.appendChild(toolBox);
 
   const ctx = { acc: "", errored: false, done: false, jobId: null, bubble, toolBox };
   chatStreaming = true;
@@ -2014,12 +2022,12 @@ async function chatResumeIfAny() {
   let job = null;
   try { const r = await api("/api/chat/jobs/latest?running=1"); job = r && r.job; } catch (_) {}
   if (!job) return;
-  const { row, bubble } = chatRow("assistant");
+  const { row, main, bubble } = chatRow("assistant");
   bubble.classList.add("typing");
   bubble.textContent = "…";
   const toolBox = document.createElement("div");
   toolBox.className = "chat-tools";
-  row.appendChild(toolBox);
+  main.appendChild(toolBox);
   const ctx = { acc: "", errored: false, done: false, jobId: job.id, bubble, toolBox };
   chatStreaming = true;
   chatSetState("接续上一轮…", "muted");
@@ -2041,12 +2049,12 @@ async function chatLoadHistory() {
     const log = $("#chat-log");
     log.innerHTML = "";
     for (const it of items) {
-      const { row, bubble } = chatRow(it.role === "user" ? "user" : "assistant");
+      const { main, bubble } = chatRow(it.role === "user" ? "user" : "assistant");
       renderChatText(bubble, it.content || "");
       if (it.meta && it.meta.tools && it.meta.tools.length) {
         const tb = document.createElement("div");
         tb.className = "chat-tools";
-        row.appendChild(tb);
+        main.appendChild(tb);
         for (const t of it.meta.tools) chatAddTool(t, tb);
       }
     }
@@ -2165,5 +2173,180 @@ async function addImageFiles(files) {
     await api("/api/chat/clear", { method: "POST", body: "{}" });
     $("#chat-log").innerHTML = `<div class="chat-empty"><div class="chat-empty-icon">${icon("robot", "ic-lg")}</div><p><strong>对话已清空。</strong></p></div>`;
     toast("已清空", "ok");
+  });
+})();
+
+// ---------------------------------------------------------------- 智能日志（米家 + 中枢双栏）
+let SL_MODE = "all";
+
+function slHM(tsSec) {
+  if (!tsSec) return "--:--";
+  const d = new Date(tsSec * 1000);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const ss = String(d.getSeconds()).padStart(2, "0");
+  return `${hh}:${mm}:${ss}`;
+}
+
+function slDay(tsSec) {
+  if (!tsSec) return "未知日期";
+  const d = new Date(tsSec * 1000);
+  const now = new Date();
+  const key = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+  if (key(d) === key(now)) return "今天";
+  const y = new Date(now.getTime() - 86400000);
+  if (key(d) === key(y)) return "昨天";
+  return key(d);
+}
+
+function slCollapse(items) {
+  const out = [];
+  for (const it of items || []) {
+    const prev = out[out.length - 1];
+    const same = prev
+      && prev.name === it.name
+      && Boolean(prev.ok) === Boolean(it.ok)
+      && (prev.targets || []).join() === (it.targets || []).join()
+      && (prev.error || prev.code || "") === (it.error || it.code || "");
+    if (same) {
+      prev.n += 1;
+      prev.firstTs = it.ts;
+      continue;
+    }
+    out.push({ ...it, n: 1, firstTs: it.ts });
+  }
+  return out;
+}
+
+function slRenderList(host, items, emptyMsg = "暂无记录") {
+  if (!host) return;
+  if (!items || !items.length) {
+    host.innerHTML = `<div class="sl-empty">${esc(emptyMsg)}</div>`;
+    return;
+  }
+  const merged = slCollapse(items);
+  let html = "";
+  let day = "";
+  for (const it of merged) {
+    const d = slDay(it.ts);
+    if (d !== day) {
+      html += `<div class="sl-day">${esc(d)}</div>`;
+      day = d;
+    }
+    const bad = it.ok === 0 || it.kind === "error";
+    const code = it.error || it.code || "";
+    const chips = [];
+    if (bad && code) chips.push(`<span class="sl-chip">${esc(code)}</span>`);
+    if (bad && it.reason) chips.push(`<span class="sl-chip">${esc(it.reason)}</span>`);
+    const metaBits = [];
+    const tgtNew = (it.targets || []).filter((t) => t && !(it.name || "").includes(t));
+    if (tgtNew.length) metaBits.push(esc(tgtNew.join("、")));
+    if (bad && it.msg) metaBits.push(esc(it.msg));
+    const meta = (chips.length || metaBits.length)
+      ? `<div class="sl-meta">${chips.join("")}${metaBits.join(" · ")}</div>`
+      : "";
+    const title = it.n > 1
+      ? `${it.name}\n${slHM(it.firstTs)} – ${slHM(it.ts)}，共 ${it.n} 次`
+      : (it.text || it.name || "");
+    html += `<div class="sl-item ${bad ? "bad" : "ok"}" title="${esc(title)}">
+      <span class="sl-tm">${slHM(it.ts)}</span>
+      <span class="sl-nm">${esc(it.name || "(未命名)")}${it.n > 1 ? `<span class="sl-x">×${it.n}</span>` : ""}</span>
+      <span class="sl-st">${bad ? "失败" : "成功"}</span>
+      ${meta}
+    </div>`;
+  }
+  host.innerHTML = html;
+}
+
+async function loadSceneLogs(refresh = false) {
+  const miHost = $("#sl-mi-list");
+  const gwHost = $("#sl-gw-list");
+  const q = ($("#sl-search")?.value || "").trim();
+  const onlyFail = SL_MODE === "fail";
+  const gwOnlyErr = Boolean($("#sl-gw-err")?.checked) || onlyFail;
+  const qsMi = new URLSearchParams({
+    limit: "200",
+    only_fail: onlyFail ? "true" : "false",
+    refresh: refresh ? "true" : "false",
+  });
+  if (q) qsMi.set("q", q);
+  const qsGw = new URLSearchParams({
+    hours: "12",
+    only_error: gwOnlyErr ? "true" : "false",
+    pages: "4",
+  });
+  if (q) qsGw.set("q", q);
+
+  try {
+    const res = await api(`/api/scene-logs?${qsMi.toString()}`);
+    const st = res.stats || {};
+    const hint = $("#sl-mi-hint");
+    if (hint) {
+      let msg = `24h 共 ${st.total || 0} 条，失败 ${st.failed || 0} 条`;
+      if (res.fetched && res.fetched.ok === false) {
+        msg += ` · 拉取失败：${res.fetched.error || ""}`;
+      }
+      hint.textContent = msg;
+    }
+    slRenderList(
+      miHost,
+      res.items || [],
+      refresh ? "暂无记录" : "本地暂无记录，点击「刷新」或「补齐 72h 历史」拉取"
+    );
+  } catch (e) {
+    if (miHost) miHost.innerHTML = `<div class="sl-empty">读取失败：${esc(e.message)}</div>`;
+  }
+
+  try {
+    const res = await api(`/api/gateway/logs/view?${qsGw.toString()}`);
+    const hint = $("#sl-gw-hint");
+    if (!res.connected) {
+      if (hint) hint.textContent = "网关未连接";
+      slRenderList(gwHost, [], "中枢网关未连接");
+    } else {
+      if (hint) hint.textContent = `近 ${res.hours}h 共 ${res.count || 0} 条`;
+      slRenderList(gwHost, res.items || [], "近 12h 暂无记录");
+    }
+  } catch (e) {
+    if (gwHost) gwHost.innerHTML = `<div class="sl-empty">读取失败：${esc(e.message)}</div>`;
+  }
+}
+
+(function bindSceneLogs() {
+  $("#sl-seg")?.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-mode]");
+    if (!b) return;
+    $$("#sl-seg button").forEach((x) => x.classList.toggle("on", x === b));
+    SL_MODE = b.dataset.mode;
+    loadSceneLogs(false);
+  });
+  $("#sl-gw-err")?.addEventListener("change", () => loadSceneLogs(false));
+  $("#sl-search")?.addEventListener("input", () => loadSceneLogs(false));
+  $("#btn-sl-refresh")?.addEventListener("click", async () => {
+    const btn = $("#btn-sl-refresh");
+    btn.disabled = true;
+    try {
+      await loadSceneLogs(true);
+      toast("日志已刷新", "ok");
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("#btn-sl-sync")?.addEventListener("click", async () => {
+    const btn = $("#btn-sl-sync");
+    btn.disabled = true;
+    try {
+      const r = await api("/api/scene-logs/sync", { method: "POST", body: JSON.stringify({ hours: 72 }) });
+      if (r.ok) {
+        toast(`已补齐 ${r.count || 0} 条米家智能日志`, "ok");
+        await loadSceneLogs(false);
+      } else {
+        toast(`补齐失败：${r.error || "未知错误"}`, "error");
+      }
+    } catch (e) {
+      toast(e.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
   });
 })();

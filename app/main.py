@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import secrets
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,7 @@ from . import (
     mihome_scene_ids,
     pending as pending_mod,
     planner,
+    scenelog,
     store,
     xiaomi_cloud,
 )
@@ -102,6 +104,9 @@ async def _retention_loop() -> None:
                 )
                 await asyncio.to_thread(
                     store.clear_audit_logs, keep_days=int(ret.get("audit_keep_days", 90))
+                )
+                await asyncio.to_thread(
+                    scenelog.prune, keep_days=int(ret.get("scene_log_keep_days", 30))
                 )
                 # 从用户的实际操作里学（删了/停了哪些 AI 建的规则）
                 try:
@@ -674,8 +679,14 @@ async def automations_list(verify: bool = True):
 
 @app.post("/api/automations/{managed_id}/toggle")
 async def automations_toggle(managed_id: str, payload: dict = Body(...)):
+    if "enable" in payload:
+        raw_en = payload.get("enable")
+    elif "enabled" in payload:
+        raw_en = payload.get("enabled")
+    else:
+        raise HTTPException(400, "缺少 enable 参数（true/false）")
     try:
-        return await planner.toggle_managed(managed_id, _strict_bool(payload.get("enable"), default=False))
+        return await planner.toggle_managed(managed_id, _strict_bool(raw_en, default=False))
     except (ValueError, xiaomi_cloud.CloudError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -942,6 +953,85 @@ async def gateway_logs(q: str = "", limit: int = 80):
     if q:
         rows = [r for r in rows if q in r]
     return {"connected": True, "items": rows[:limit]}
+
+
+@app.get("/api/gateway/logs/view")
+async def gateway_logs_view(
+    hours: float = 2.0,
+    only_error: bool = False,
+    pages: int = 4,
+    q: str = "",
+):
+    """中枢网关侧结构化执行日志（与米家智能日志并列展示）。"""
+    if not gw_manager().status()["connected"]:
+        return {"ok": True, "connected": False, "hours": hours, "count": 0, "items": []}
+    pages_clamped = max(1, min(int(pages), 8))
+    rows = await gw_manager().get_logs(pages=pages_clamped)
+    gid_names: dict[str, str] = {}
+    try:
+        graphs = await gw_manager().get_graph_list()
+        for g in graphs or []:
+            gid = str(g.get("id") or "")
+            if gid:
+                gname = str((g.get("userData") or {}).get("name") or g.get("name") or gid)
+                gid_names[gid] = gname
+    except Exception:  # noqa: BLE001
+        pass
+    items = scenelog.parse_gateway_logs(
+        rows,
+        gid_names,
+        hours=max(0.1, min(float(hours), 72.0)),
+        only_error=only_error,
+        q=q,
+    )
+    return {
+        "ok": True,
+        "connected": True,
+        "hours": hours,
+        "count": len(items),
+        "items": items,
+    }
+
+
+@app.get("/api/scene-logs")
+async def scene_logs(
+    limit: int = 200,
+    only_fail: bool = False,
+    min_level: int = 0,
+    hours: float = 0,
+    q: str = "",
+    refresh: bool = False,
+):
+    """米家 App 侧「智能日志」（真实接口 /app/scene/history）。
+
+    默认读本地库（refresh=false），仅用户点刷新时才拉云端，避免高频请求触发风控。
+    """
+    fetched = None
+    if refresh:
+        fetched = await scenelog.fetch(limit=200)
+    since = (time.time() - hours * 3600) if hours and hours > 0 else 0
+    items = await asyncio.to_thread(
+        scenelog.query,
+        limit=max(1, min(int(limit), 1000)),
+        only_fail=only_fail,
+        since=since,
+        min_level=max(0, min(int(min_level), 2)),
+        q=q,
+    )
+    st = await asyncio.to_thread(scenelog.stats, hours=hours or 24)
+    return {
+        "ok": True,
+        "items": items,
+        "stats": st,
+        "fetched": fetched,
+    }
+
+
+@app.post("/api/scene-logs/sync")
+async def scene_logs_sync(payload: dict = Body(default={})):
+    """补齐最近一段时间的米家智能日志历史（默认 72 小时）。"""
+    hours = max(1.0, min(float(payload.get("hours") or 72), 24 * 30))
+    return await scenelog.sync(hours=hours)
 
 
 # ---------------------------------------------------------------- 聊天助手

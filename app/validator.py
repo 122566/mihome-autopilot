@@ -299,17 +299,19 @@ def _validate_gateway_graph(
 
             if urn and siid is not None:
                 if piid is not None:
-                    ok, msg = spec.validate_property(urn, siid, piid, need_write=(ntype == "deviceOutput"))
+                    need_write = ntype == "deviceOutput"
+                    ok, msg = spec.validate_property(urn, siid, piid, need_write=need_write)
                     if msg == "unknown_access":
-                        # 本地缓存没有可读写信息 → 不能断言「可写」，但要提醒（同设备同属性只说一次）
-                        wkey = f"{did}:{siid}.{piid}"
-                        if wkey not in _seen_access_warn:
-                            _seen_access_warn.add(wkey)
-                            warnings.append(
-                                f"无法确认「{dev.get('name', did) if dev else did}」的 {siid}.{piid} 是否可写"
-                                f"（本地缺少该设备的可读写信息）。如果这条自动化不生效，"
-                                f"多半是写到了只读属性上。"
-                            )
+                        # 只有写操作（deviceOutput）才关心属性是否可写；触发器/读取节点读只读属性是正常行为
+                        if need_write:
+                            wkey = f"{did}:{siid}.{piid}"
+                            if wkey not in _seen_access_warn:
+                                _seen_access_warn.add(wkey)
+                                warnings.append(
+                                    f"无法确认「{dev.get('name', did) if dev else did}」的 {siid}.{piid} 是否可写"
+                                    f"（本地缺少该设备的可读写信息）。如果这条自动化不生效，"
+                                    f"多半是写到了只读属性上。"
+                                )
                     elif not ok:
                         errors.append(f"节点 {nid} Spec 校验失败：{msg}")
                     if ntype == "deviceGet" and spec.is_enum_property(urn, siid, piid):

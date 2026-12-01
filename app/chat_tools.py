@@ -178,23 +178,72 @@ TOOL_SPECS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
-            "name": "propose_automation",
+            "name": "get_device_capabilities",
             "description": (
-                "把用户想要的自动化编译成方案，并做完整的静态校验（MIoT 属性是否可写、"
-                "节点格式是否合规、暗坑检查）。**只生成方案，不会真的写入网关。**"
-                "返回中文步骤预览 + 校验结果，前端会渲染成「部署」按钮让用户确认。"
-                "用户说「帮我建一个……的自动化」时用这个。"
+                "查询某台设备在米家云端 TCA 中支持的真实触发条件（含 key / sc_id / value / sub_props / 中文名）"
+                "与可执行动作（含 sa_id / command / value），以及 MIoT Spec 属性摘要。"
+                "创建米家 App 自动化，或使用无线开关/遥控器/温湿度/光照触发前，**必须先调此工具拿真实 key 与 value**，不要猜。"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "自动化名称，简短中文"},
+                    "did": {"type": "string", "description": "设备 did"},
+                },
+                "required": ["did"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_scene_logs",
+            "description": (
+                "查询米家 App 侧「智能日志」（真实接口 /app/scene/history）。"
+                "排查米家云端自动化有没有触发、哪个动作报错（如 -205006 离线）时调用。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "only_fail": {"type": "boolean", "description": "是否只看失败记录，默认 false"},
+                    "hours": {"type": "number", "description": "查询最近多少小时，默认 24"},
+                    "query": {"type": "string", "description": "按场景名/设备名/错误码模糊筛选"},
+                    "refresh": {"type": "boolean", "description": "是否先向米家云端拉一次最新日志，默认 false（本地无记录时可传 true）"},
+                    "limit": {"type": "integer", "description": "返回条数上限，默认 30"},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "propose_automation",
+            "description": (
+                "把用户想要的自动化编译成方案，并做完整的静态校验（MIoT 属性、米家云端 TCA、节点格式与暗坑检查）。"
+                "**同时支持中枢网关极客版（gateway_only）、米家 App 云端（mihome_only）、跨端混合（hybrid）和自动选择（auto）。**"
+                "只生成待确认卡片，不会直接写入网关或米家云端，等用户点确认才落库。"
+                "用户说「帮我建一个中枢/米家自动化」时都用这个工具。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "自动化名称，简短中文（米家云端模式建议纯中文，不含空格与英文字母）"},
+                    "preferred_placement": {
+                        "type": "string",
+                        "enum": ["auto", "gateway_only", "mihome_only", "hybrid"],
+                        "description": (
+                            "部署位置：auto=自动选择（默认）；gateway_only=仅中枢网关极客版（本地运行）；"
+                            "mihome_only=仅米家 App 云端场景；hybrid=中枢与米家跨端联动。"
+                            "用户明确要求「建到米家 App」时传 mihome_only，要求「建到中枢网关」时传 gateway_only。"
+                        ),
+                    },
                     "triggers": {
                         "type": "array",
                         "description": (
                             "触发条件数组。每个元素："
-                            "kind=device_prop 时给 did/siid/piid/operator/value/last_sec(持续秒数)；"
-                            "kind=schedule 时给 time_hhmm；kind=var_change 时给 scope/id/name"
+                            "kind=device_prop 时给 did/siid/piid/operator/value/last_sec(持续秒数)，也可直接给 TCA 的 key；"
+                            "kind=device_event 时给 did/key(如 event.xiaomi.remote.mcn002.2.1012)/value(如 sub_props 结构体，从 get_device_capabilities 抄)；"
+                            "kind=schedule 时给 time_hhmm；kind=var_change 时给 scope/id/name；kind=geofence 时给 mode(home/away)"
                         ),
                         "items": {"type": "object"},
                     },
@@ -207,7 +256,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
                         "type": "array",
                         "description": (
                             "执行动作数组。kind=device_prop 时给 did/siid/piid/value/delay_sec；"
-                            "kind=var_set 时给 scope/id/name/value；kind=speaker_tts 时给 did/text"
+                            "kind=var_set 时给 scope/id/name/value；kind=speaker_tts 时给 did/text；"
+                            "kind=cloud_push 时给 text"
                         ),
                         "items": {"type": "object"},
                     },
@@ -764,6 +814,54 @@ def _search_core(query: str) -> list[dict[str, str]]:
     return [{"doc": t, "excerpt": s} for _, t, s in scored[:3]]
 
 
+async def t_get_device_capabilities(args: dict[str, Any]) -> dict[str, Any]:
+    from . import mihome_scene_ids
+
+    did = str(args.get("did") or "").strip()
+    if not did:
+        return _err("需要设备 did。")
+    prof = _profile()
+    dev = next((d for d in (prof.get("devices") or []) if str(d.get("did")) == did), None)
+    if not dev:
+        return _err(f"在当前家庭画像中找不到设备 did={did}。")
+    model = str(dev.get("model") or "")
+    tca = await asyncio.to_thread(mihome_scene_ids.describe_model_tca, model)
+    return _ok(
+        did=did,
+        name=dev.get("name"),
+        room=dev.get("room_name"),
+        model=model,
+        urn=dev.get("urn") or "",
+        online=bool(dev.get("online")),
+        in_gateway=bool(dev.get("in_gateway")),
+        in_cloud=bool(dev.get("in_cloud")),
+        mihome_tca=tca,
+    )
+
+
+async def t_get_scene_logs(args: dict[str, Any]) -> dict[str, Any]:
+    from . import scenelog
+
+    only_fail = bool(args.get("only_fail", False))
+    hours = max(0.5, min(float(args.get("hours") or 24), 24 * 30))
+    q = str(args.get("query") or "").strip()
+    refresh = bool(args.get("refresh", False))
+    limit = max(1, min(int(args.get("limit") or 30), 100))
+
+    fetched = None
+    if refresh:
+        fetched = await scenelog.fetch(limit=200)
+    since = time.time() - hours * 3600
+    items = await asyncio.to_thread(scenelog.query, limit=limit, only_fail=only_fail, since=since, q=q)
+    if not items and not refresh:
+        st0 = await asyncio.to_thread(scenelog.stats, hours=hours)
+        if st0.get("last_fetch_at", 0) == 0:
+            fetched = await scenelog.fetch(limit=200)
+            items = await asyncio.to_thread(scenelog.query, limit=limit, only_fail=only_fail, since=since, q=q)
+    st = await asyncio.to_thread(scenelog.stats, hours=hours)
+    return _ok(stats=st, count=len(items), items=items[:limit], fetched=fetched)
+
+
 async def t_propose_automation(args: dict[str, Any]) -> dict[str, Any]:
     """只编译 + 校验，返回待确认卡片。绝不写入。"""
     from . import compiler, planner, validator
@@ -771,6 +869,9 @@ async def t_propose_automation(args: dict[str, Any]) -> dict[str, Any]:
     prof = _profile()
     if not prof:
         return _err("还没扫描过家庭设备，无法编译。请先扫描。")
+    preferred = str(args.get("preferred_placement") or "auto").strip()
+    if preferred not in ("auto", "gateway_only", "mihome_only", "hybrid"):
+        preferred = "auto"
     raw = {
         "name": str(args.get("name") or "聊天创建的自动化"),
         "triggers": args.get("triggers") or [],
@@ -778,6 +879,8 @@ async def t_propose_automation(args: dict[str, Any]) -> dict[str, Any]:
         "actions": args.get("actions") or [],
         "trigger_logic": str(args.get("trigger_logic") or "any"),
         "condition_logic": str(args.get("condition_logic") or "all"),
+        "preferred_placement": preferred,
+        "home_id": str(prof.get("home_id") or ""),
     }
     empty = []
     if not raw["triggers"]:
@@ -845,6 +948,8 @@ _HANDLERS = {
     "get_home_overview": t_get_home_overview,
     "list_devices": t_list_devices,
     "get_device_state": t_get_device_state,
+    "get_device_capabilities": t_get_device_capabilities,
+    "get_scene_logs": t_get_scene_logs,
     "list_automations": t_list_automations,
     "get_automation_detail": t_get_automation_detail,
     "diagnose_automation": t_diagnose_automation,
