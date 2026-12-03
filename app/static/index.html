@@ -100,6 +100,9 @@
         <button class="nav-item" data-page="studio">
           <svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sparkle"/></svg><span>新建自动化</span>
         </button>
+        <button class="nav-item" data-page="wizard">
+          <svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-list"/></svg><span>流程向导</span>
+        </button>
         <button class="nav-item" data-page="devices">
           <svg class="ni" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-devices"/></svg><span>设备与网关</span>
         </button>
@@ -414,6 +417,62 @@
                   <label class="checkbox"><input type="checkbox" id="deploy-enable" checked /> 马上开始工作（推荐）</label>
                   <div class="hint" style="margin-top:4px">不勾的话只是先建好、不生效，之后要手动点「启用」。</div>
                   <button id="btn-deploy" class="btn primary">保存并让它开始工作</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3.5 流程向导 Wizard（填表式快速创建） -->
+        <section id="page-wizard" class="page">
+          <div class="form-row" style="max-width:560px">
+            <label>运行方式</label>
+            <div class="seg-group" id="wz-placement-group">
+              <button class="seg active" data-val="auto">让它自己选（推荐）</button>
+              <button class="seg" data-val="gateway_only">只用中枢极客版</button>
+              <button class="seg" data-val="mihome_only">只用米家自动化</button>
+            </div>
+            <div class="hint" id="wz-placement-hint" style="margin-top:6px">系统会根据设备接在哪一侧，自动选最快最稳的方式。不懂就别改。</div>
+          </div>
+          <div id="wz-catalog-hint" class="alert-banner hidden" style="margin-bottom:12px">
+            <span id="wz-catalog-hint-text"></span>
+          </div>
+
+          <!-- 视图 A：模板选择 -->
+          <div id="wz-tpl">
+            <h2 class="wz-sec-title">选一个场景模板开始</h2>
+            <div id="wz-tpl-grid" class="wz-tpl-grid"></div>
+            <p class="hint" style="margin-top:12px">
+              需要更自由的组合（多触发、中枢变量、桥接）？去「新建自动化」自由编排，或让 AI 按大白话生成。
+            </p>
+          </div>
+
+          <!-- 视图 B：分步填写 + 预览部署 -->
+          <div id="wz-body" class="hidden wz-grid">
+            <div class="card">
+              <div class="wz-steps" id="wz-steps"></div>
+              <div id="wz-form"></div>
+              <div class="actions">
+                <button id="btn-wz-prev" class="btn ghost hidden">← 上一步</button>
+                <button id="btn-wz-next" class="btn primary">下一步 →</button>
+              </div>
+            </div>
+            <div class="card wz-preview" id="wz-preview">
+              <div class="card-head">
+                <h2>方案预览与校验</h2>
+                <span id="wz-badge" class="pill muted">待生成</span>
+              </div>
+              <div id="wz-preview-empty" class="empty-state">
+                <p>把每一步填完，点「生成方案预览」</p>
+                <p class="muted">与「新建自动化」共用同一套编译校验引擎，创建效果完全一致。</p>
+              </div>
+              <div id="wz-preview-ready" class="hidden">
+                <div id="wz-fail" class="state-banner hidden"></div>
+                <div id="wz-preview-body"></div>
+                <div class="deploy-bar">
+                  <label class="checkbox"><input type="checkbox" id="wz-deploy-enable" checked /> 马上开始工作（推荐）</label>
+                  <div class="hint" style="margin-top:4px">不勾的话只是先建好、不生效，之后要手动点「启用」。</div>
+                  <button id="btn-wz-deploy" class="btn primary">保存并让它开始工作</button>
                 </div>
               </div>
             </div>
@@ -749,5 +808,6 @@
 
   <div id="toast" class="toast hidden"></div>
   <script src="/static/app.js"></script>
+  <script src="/static/wizard.js"></script>
 </body>
 </html>

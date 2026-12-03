@@ -156,7 +156,8 @@ def test_frontend_init_uses_parallel_load():
     """首屏 8 个请求不能串行 await。"""
     import pathlib
     js = pathlib.Path(__file__).resolve().parent.parent / "app" / "static" / "app.js"
-    src = js.read_text()
+    # 显式指定 UTF-8：Windows 上默认按 GBK 读会直接炸（app.js 含中文注释）
+    src = js.read_text(encoding="utf-8")
     idx = src.index("(async function init()")
     block = src[idx:idx + 1400]
     assert "Promise.allSettled" in block, "首屏应该并行加载"

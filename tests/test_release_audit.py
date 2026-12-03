@@ -206,11 +206,13 @@ def test_cleanup_script_exists_and_runs():
     assert script.exists(), "缺少 scripts/cleanup_test_artifacts.py"
 
     # 只检查模式：不传 --apply 绝不动数据
+    # encoding 显式指定：Windows 上 text=True 默认按 GBK 解码，
+    # 子进程输出 UTF-8 中文时 r.stdout 会变成 None（见下面 None 兜底）。
     r = subprocess.run(
         [sys.executable, str(script)],
-        capture_output=True, text=True, timeout=120,
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
     )
-    out = r.stdout + r.stderr
+    out = (r.stdout or "") + (r.stderr or "")
     # 要么干净（exit 0），要么报告有残留（exit 1）。不能崩。
     assert r.returncode in (0, 1), f"清理器异常退出 {r.returncode}: {out[:500]}"
     assert "Traceback" not in out, f"清理器抛异常: {out[:500]}"
@@ -221,7 +223,7 @@ def test_cleanup_script_is_readonly_without_apply():
     from pathlib import Path
 
     src = (Path(__file__).resolve().parent.parent
-           / "scripts" / "cleanup_test_artifacts.py").read_text()
+           / "scripts" / "cleanup_test_artifacts.py").read_text(encoding="utf-8")
     # 删除调用必须都在 do_clean 里，且 do_clean 只在 args.apply 时被调用
     assert "async def do_clean" in src
     assert "if args.apply and found:" in src
@@ -237,7 +239,7 @@ def test_cleanup_handles_db_dirty_when_cloud_clean():
     from pathlib import Path
 
     src = (Path(__file__).resolve().parent.parent
-           / "scripts" / "cleanup_test_artifacts.py").read_text()
+           / "scripts" / "cleanup_test_artifacts.py").read_text(encoding="utf-8")
 
     # 必须把数据库脏不脏单独算出来
     assert "db_dirty" in src, "清理脚本没有单独判断数据库是否脏"

@@ -724,3 +724,44 @@ input:-webkit-autofill:focus {
 .sl-item.bad .sl-st { color: var(--danger); }
 .sl-meta { grid-column: 2 / -1; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .sl-chip { font-size: 11px; padding: 1px 6px; border-radius: 99px; background: color-mix(in srgb, var(--danger) 15%, transparent); color: var(--danger); font-family: ui-monospace, monospace; }
+
+/* ================================================================ 流程向导（快速建自动化） */
+.wz-sec-title { font-size: 16px; margin: 4px 0 12px; }
+.wz-tpl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(235px, 1fr)); gap: 12px; }
+.wz-tpl-card {
+  display: flex; flex-direction: column; gap: 8px; align-items: flex-start;
+  text-align: left; padding: 14px; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--card, #fff); color: var(--text); cursor: pointer; font: inherit;
+  transition: border-color .15s, transform .15s, box-shadow .15s;
+}
+.wz-tpl-card:hover { border-color: var(--primary); transform: translateY(-1px); box-shadow: 0 4px 14px color-mix(in srgb, var(--primary) 14%, transparent); }
+.wz-tpl-ic { display: flex; align-items: center; justify-content: center; width: 38px; height: 38px; border-radius: 10px; background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--primary); }
+.wz-tpl-ic svg { width: 20px; height: 20px; }
+.wz-tpl-name { font-size: 15px; font-weight: 600; }
+.wz-tpl-tag { font-size: 11px; padding: 1px 8px; border-radius: 99px; background: color-mix(in srgb, var(--primary) 10%, transparent); color: var(--primary); }
+.wz-tpl-desc { font-size: 12px; line-height: 1.55; color: var(--muted); }
+.wz-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+@media (max-width: 960px) { .wz-grid { grid-template-columns: 1fr; } }
+.wz-steps { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 14px; }
+.wz-tpl-back { margin-right: 6px; padding: 4px 10px; font-size: 12px; }
+.wz-step-chip { font-size: 12px; padding: 3px 10px; border-radius: 99px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+.wz-step-chip.active { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+.wz-step-chip.done { border-color: color-mix(in srgb, var(--ok, #16a34a) 45%, transparent); color: var(--ok, #16a34a); }
+.wz-text { min-width: 260px; max-width: 100%; }
+.wz-trig-block { margin-top: 4px; }
+.wz-trig-block .form-row { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.wz-trig-block .form-row label { width: 100%; margin-bottom: 0; }
+.wz-row { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg, #f6f7f9); margin-bottom: 8px; }
+.wz-row select { flex: 0 1 auto; min-width: 150px; max-width: 260px; }
+.wz-row input[type="number"] { min-width: 70px; max-width: 100px; }
+.wz-row .f-value { flex: 0 1 auto; min-width: 90px; max-width: 150px; }
+.wz-row .wz-del-row { padding: 4px 8px; opacity: .6; }
+.wz-row .wz-del-row:hover { opacity: 1; }
+.wz-add-row { border-style: dashed; align-self: flex-start; }
+.wz-x-item { margin-bottom: 14px; }
+.wz-x-sub { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.wz-x-sub select { min-width: 170px; }
+.wz-x-sub input[type="text"] { flex: 1 1 220px; min-width: 200px; }
+.wz-x-item input[type="time"] { max-width: 120px; }
+.wz-preview { position: sticky; top: 14px; }
+@media (max-width: 960px) { .wz-preview { position: static; } }

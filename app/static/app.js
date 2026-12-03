@@ -22,6 +22,7 @@ const PAGE_META = {
   automations: ["自动化", "管理本工具托管、中枢极客版与米家云端全部自动化"],
   chat: ["问 AI", "用大白话排错、答疑、创建自动化 —— AI 能查你的真实设备和运行日志"],
   studio: ["新建自动化", "通过 AI 自然语言或可视化自由编排创建任意规模联动"],
+  wizard: ["流程向导", "填表式快速创建灯光模式、离家回家、按键控制窗帘、传感器联动等常用自动化"],
   devices: ["设备与网关", "米家登录、中枢连接、家庭扫描与设备歧义校准"],
   variables: ["中枢变量", "查看中枢网关全局/局部变量值及自动化读写引用"],
   evolution: ["健康检查", "看看自动化跑得怎么样、哪些设备掉线、有什么需要你处理"],
@@ -122,6 +123,8 @@ window.navTo = (page) => {
   }
   if (page === "chat") { chatLoadHistory().then(() => chatResumeIfAny()); }
   if (page === "dashboard") renderDashboard();
+  // 流程向导在 wizard.js 里定义：进入页面时刷新设备目录并重绘当前步骤
+  if (page === "wizard" && typeof window.wzEnter === "function") window.wzEnter();
 };
 
 $$("#sb-nav .nav-item").forEach((btn) => {

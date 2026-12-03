@@ -275,7 +275,7 @@ def _asset_version() -> str:
     每次都以为「改失败了」。带上 ?v= 就自动失效。
     """
     total = 0
-    for f in ("app.js", "style.css", "index.html"):
+    for f in ("app.js", "wizard.js", "style.css", "index.html"):
         try:
             total += int((STATIC_DIR / f).stat().st_mtime)
         except OSError:
@@ -289,6 +289,7 @@ def index():
     v = _asset_version()
     # 给 js/css 打上版本号，并在响应头禁用缓存，避免改了看不到效果
     html = html.replace('/static/app.js"', f'/static/app.js?v={v}"')
+    html = html.replace('/static/wizard.js"', f'/static/wizard.js?v={v}"')
     html = html.replace('/static/style.css"', f'/static/style.css?v={v}"')
     return HTMLResponse(html, headers={"Cache-Control": "no-store, must-revalidate"})
 

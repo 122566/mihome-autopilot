@@ -20,6 +20,14 @@ import sqlite3
 import sys
 from pathlib import Path
 
+# Windows 控制台默认 GBK，print 里的 ⚠️/中文会直接 UnicodeEncodeError；
+# 统一按 UTF-8 输出（macOS/Linux 本来就默认 UTF-8，无影响）。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
