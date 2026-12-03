@@ -55,7 +55,8 @@ if [ -z "$PY" ]; then
   echo ""
   echo "❌ 没找到 Python 3.12+。请先安装（二选一）："
   echo "   brew install python@3.12"
-  echo "   或从 https://www.python.org/downloads/ 下载安装包（记得勾选 Add to PATH）"
+  echo "   或从 https://www.python.org/downloads/macos/ 下载安装包双击安装"
+  echo "   （装完新开一个终端窗口，运行 python3.12 --version 确认）"
   echo ""
   read -r -p "按回车退出…" _
   exit 1
