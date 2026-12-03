@@ -17,6 +17,13 @@
 # ============================================================
 set -euo pipefail
 
+# Finder 双击启动时 PATH 可能只有系统路径（/usr/bin 等），
+# 装好的 Homebrew / python.org Python 会"找不到"。先补齐常见安装位置。
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+for _p in /Library/Frameworks/Python.framework/Versions/3.12/bin /Library/Frameworks/Python.framework/Versions/3.13/bin; do
+  if [ -d "$_p" ]; then export PATH="$PATH:$_p"; fi
+done
+
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 CLIENT="${1:-default}"
@@ -35,7 +42,9 @@ echo "============================================================"
 
 # ---- 1) 找 Python 3.12+ ----
 PY=""
-for c in python3.13 python3.12 python3; do
+for c in python3.13 python3.12 python3 \
+         "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12" \
+         "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13"; do
   if command -v "$c" >/dev/null 2>&1; then
     v="$("$c" -c 'import sys;print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo 0)"
     major="${v%%.*}"; minor="${v##*.}"
