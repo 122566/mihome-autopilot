@@ -16,6 +16,9 @@
   <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License MIT"/>
 </p>
 
+> 本仓库 fork 自 [littlepawn/mihome-autopilot](https://github.com/littlepawn/mihome-autopilot)，
+> 在其基础上新增「流程向导」填表式创建与 macOS 现场调试支持（scripts/start-mac.command + docs/MAC_GUIDE.md）。
+
 ---
 
 <p align="center">
@@ -49,7 +52,7 @@
 ### Docker Compose（推荐）
 
 ```bash
-git clone https://github.com/littlepawn/mihome-autopilot.git
+git clone https://github.com/122566/mihome-autopilot.git
 cd mihome-autopilot
 docker compose up -d --build
 ```
@@ -59,7 +62,7 @@ docker compose up -d --build
 ### 本地 Python 3.12+
 
 ```bash
-git clone https://github.com/littlepawn/mihome-autopilot.git
+git clone https://github.com/122566/mihome-autopilot.git
 cd mihome-autopilot
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
@@ -69,7 +72,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8788
 ### macOS 现场调试（集成商带 Mac 上门）
 
 ```bash
-git clone https://github.com/littlepawn/mihome-autopilot.git
+git clone https://github.com/122566/mihome-autopilot.git
 cd mihome-autopilot
 chmod +x scripts/start-mac.command
 ./scripts/start-mac.command 客户名   # 每个客户一个独立档案，双击也能启动
